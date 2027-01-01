@@ -380,8 +380,8 @@
       </div>
       <div class="cfgItem">
         <label class="cfgTit"><input type="radio" name="cfgAlvo" value="alag"> Alagamento</label>
-        <div class="linha"><span id="lInfo" style="flex:1 1 100%">Alagamento: nenhuma área</span><button id="lDesf" class="sec">Desfazer última</button><button id="lSel" class="sec">Apagar a selecionada</button><button id="lRem" class="sec">Apagar todas</button></div>
-        <p class="peq" style="margin:4px 0 0">Desenhe arrastando no mapa. Para editar: arraste um ponto da borda para mudar a forma, ou arraste por dentro da área para mudar o lugar.</p>
+        <div class="linha"><span id="lInfo" style="flex:1 1 100%">Alagamento: nenhuma área</span><button id="lDesf" class="sec">Desfazer última</button><button id="lRem" class="sec">Apagar todas</button></div>
+        <p class="peq" style="margin:4px 0 0">Desenhe arrastando no mapa. Para refazer uma área, clique em cima dela, escolha "Apagar esta área" e desenhe de novo.</p>
       </div>
       <div class="cfgItem">
         <b>Posicionamento normal das viaturas</b>
@@ -3171,7 +3171,7 @@ function desenhar() {
     const LS = (cfgAberta && cfgPrevL ? cfgPrevL : ALAG).concat(alagTraco && alagTraco.length > 1 ? [alagTraco] : []);
     if (cfgAberta && cfgPrevL && (document.querySelector('input[name=cfgAlvo]:checked') || {}).value === 'alag') {
       ctx.save();
-      for (const P of cfgPrevL) for (const q of P) { ctx.fillStyle = P === alagSel ? '#fb923c' : '#e0f2fe'; ctx.strokeStyle = '#1e3a8a'; ctx.lineWidth = k; ctx.beginPath(); ctx.arc(q.x, q.y, 3 * k, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+      if (alagSel) { ctx.strokeStyle = '#fb923c'; ctx.lineWidth = 2.5 * k; ctx.beginPath(); ctx.moveTo(alagSel[0].x, alagSel[0].y); for (const q of alagSel) ctx.lineTo(q.x, q.y); ctx.closePath(); ctx.stroke(); }
       ctx.restore();
     }
     const z = zt(), t = performance.now() / 1000;
@@ -3360,11 +3360,13 @@ cv.addEventListener('mousedown', e => {
   if (cfgAberta && e.button === 0 && (document.querySelector('input[name=cfgAlvo]:checked') || {}).value === 'alag') {
     const p = toWorld(e.clientX, e.clientY);
     if (!cfgPrevL) cfgPrevL = ALAG.map(P => P.map(q => ({ ...q })));
-    // ponto de uma área existente: arrastar muda a forma
-    for (const P of cfgPrevL) for (let i = 0; i < P.length; i++) if (Math.hypot(P[i].x - p.x, P[i].y - p.y) * cam.s <= 9) { alagSel = P; alagEdit = { P, i }; mostrarAlagInputs(); return; }
-    // dentro de uma área existente: seleciona e arrastar muda o lugar
+    // clique em cima de uma área existente: opção de apagar a área inteira (depois é só desenhar de novo)
     const dentro = cfgPrevL.slice().reverse().find(P => dentroPoli(p, P));
-    if (dentro) { alagSel = dentro; alagEdit = { P:dentro, x0:p.x, y0:p.y, base:dentro.map(q => ({ ...q })) }; mostrarAlagInputs(); return; }
+    if (dentro) {
+      alagSel = dentro;
+      menuEscolha({ id:'Alagamento' }, 'área desenhada', [['Apagar esta área', () => { cfgPrevL = cfgPrevL.filter(P => P !== dentro); alagSel = null; mostrarAlagInputs(); }], ['Cancelar', () => { alagSel = null; }]], e.clientX + 14, e.clientY + 14);
+      return;
+    }
     alagSel = null; alagTraco = [{ x:p.x, y:p.y }]; return;
   }
   if (e.button !== 0 || cfgAberta) return;
@@ -4154,7 +4156,6 @@ window.addEventListener('keydown', e => {
 });
 $('lDesf').onclick = () => { if (cfgPrevL) cfgPrevL.pop(); mostrarAlagInputs(); };
 $('lRem').onclick = () => { cfgPrevL = []; alagSel = null; mostrarAlagInputs(); };
-$('lSel').onclick = () => { if (cfgPrevL && alagSel) { cfgPrevL = cfgPrevL.filter(P => P !== alagSel); alagSel = null; mostrarAlagInputs(); } };
 $('cfgSalvar').onclick = () => {
   lerInputs();
   aplicarBase(cfgPrev); salvarBase({ x:BASE.x, y:BASE.y });
