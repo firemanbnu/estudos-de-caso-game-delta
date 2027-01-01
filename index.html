@@ -258,6 +258,8 @@
     body[data-papel="atendente"] #painel #msg { font-size:16px; }
     body[data-papel="atendente"] #twrRespostas, body[data-papel="atendente"] #pedLRlista, body[data-papel="atendente"] #pedChefeLista { font-size:16px; color:#e2e8f0; }
   }
+  /* Espectador: só a imagem da ocorrência, sem painel, barras, cartões ou botões */
+  body[data-funcao="espectador"] > :not(canvas), body[data-funcao="espectador"] #dock, body[data-funcao="espectador"] #hud, body[data-funcao="espectador"] #zoom { display:none !important; }
 </style>
 </head>
 <body>
@@ -268,6 +270,7 @@
     <div class="linha"><button id="modoAp">Criar sala (apresentador)</button></div>
     <div class="linha"><input id="codEntrada" placeholder="Código da sala" maxlength="6" style="width:150px;text-transform:uppercase"></div>
     <div class="linha"><button id="modoChefe" class="sec">Entrar como chefe de equipe</button><button id="modoLider" class="sec">Entrar como líder de resgate</button></div>
+    <div class="linha"><button id="modoEspect" class="sec">Entrar como espectador (só assistir)</button></div>
     <div class="linha"><button id="modoLocal" class="sec">Modo local (sem sala)</button></div>
     <p class="peq" id="entradaMsg"></p>
   </div>
@@ -1006,6 +1009,42 @@ function liberarAudio() {
   } catch (e) {}
 }
 ['pointerdown', 'touchstart', 'keydown'].forEach(ev => document.addEventListener(ev, liberarAudio, true));
+// Sons de deslocamento: sirene enquanto CCI ou CRS se deslocam (saída da SESCINC ao posicionamento e do posicionamento à aeronave)
+// e ronco do avião enquanto ele se aproxima; cada som para sozinho quando o movimento termina.
+const somMov = { sirene:null, aviao:null, pos:new Map() };
+function criarSirene(A) {
+  const o = A.createOscillator(), lfo = A.createOscillator(), lg = A.createGain(), f = A.createBiquadFilter(), g = A.createGain();
+  o.type = 'sawtooth'; o.frequency.value = 820; lfo.frequency.value = 0.45; lg.gain.value = 260;   // sobe e desce (wail)
+  f.type = 'lowpass'; f.frequency.value = 1800; g.gain.value = 0;
+  lfo.connect(lg); lg.connect(o.frequency); o.connect(f); f.connect(g); g.connect(A.destination); o.start(); lfo.start();
+  return g;
+}
+function criarAviao(A) {
+  const n = A.sampleRate * 2, buf = A.createBuffer(1, n, A.sampleRate), d = buf.getChannelData(0);
+  let ult = 0; for (let i = 0; i < n; i++) { const w = Math.random() * 2 - 1; ult = (ult + 0.02 * w) / 1.02; d[i] = ult * 3.5; }   // ruído grave (turbina ao longe)
+  const src = A.createBufferSource(); src.buffer = buf; src.loop = true;
+  const f = A.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 900;
+  const zum = A.createOscillator(); zum.type = 'triangle'; zum.frequency.value = 2200; const zg = A.createGain(); zg.gain.value = 0.015;   // assobio da turbina
+  const g = A.createGain(); g.gain.value = 0;
+  src.connect(f); f.connect(g); zum.connect(zg); zg.connect(g); g.connect(A.destination); src.start(); zum.start();
+  return g;
+}
+function atualizarSons() {
+  const A = audioCtx; if (!A || A.state !== 'running') return;
+  const agora = performance.now();
+  let andando = false;
+  if (estado === 'andamento') for (const u of unidades) {
+    if (!(u.tipo === 'AB' || u.tipo === 'AP' || u.tipo === 'UR')) continue;
+    const h = somMov.pos.get(u.id);
+    if (!h || agora - h.t > 700) { if (h && Math.hypot(u.x - h.x, u.y - h.y) > 0.8 && !['base', 'volta', 'reab'].includes(u.acao) && !u.reboque) h.anda = true; else if (h) h.anda = false; somMov.pos.set(u.id, { x:u.x, y:u.y, t:agora, anda:h ? h.anda : false }); }
+    if (somMov.pos.get(u.id).anda) andando = true;
+  }
+  const aviao = !!(inc && inc.movendo && estado === 'andamento');
+  if (andando && !somMov.sirene) somMov.sirene = criarSirene(A);
+  if (aviao && !somMov.aviao) somMov.aviao = criarAviao(A);
+  if (somMov.sirene) somMov.sirene.gain.setTargetAtTime(andando ? 0.045 : 0, A.currentTime, 0.4);
+  if (somMov.aviao) somMov.aviao.gain.setTargetAtTime(aviao ? 0.16 : 0, A.currentTime, aviao ? 1.2 : 0.8);
+}
 // sirene a ar: no socorro o som sobe, fica contínuo no alto por ~13 s e depois desce até parar;
 // na urgência, três toques de sobe e desce com uma pausa entre eles
 function tocarSirene(tipo) {
@@ -3328,6 +3367,10 @@ cv.addEventListener('wheel', e => {
 
 cv.addEventListener('mousedown', e => {
   fecharMenu();
+  if (funcao === 'espectador' && papel === 'atendente') {   // espectador: só arrasta para mover o mapa
+    if (e.button === 0 || e.button === 2) panning = { x:e.clientX, y:e.clientY, ox:cam.ox, oy:cam.oy, moved:false, dir:e.button === 2 };
+    return;
+  }
   if (e.button === 1) {
     // botão do meio na borda de um vazamento: desenha um caminho que aumenta a mancha
     e.preventDefault();
@@ -3542,7 +3585,7 @@ window.addEventListener('mouseup', e => {
   if (rotDrag) { executar({ tipo:'girar', id:rotDrag.u.id, h:rotDrag.u.h }); rotDrag = null; return; }
   if (drag && drag.moved && papel === 'atendente') executar({ tipo:'mover', id:drag.u.id, x:drag.px, y:drag.py });
   if (drag && !drag.moved) abrirMenuUnidade(drag.u, e.clientX, e.clientY);
-  if (panning && !panning.moved) {
+  if (panning && !panning.moved && !(funcao === 'espectador' && papel === 'atendente')) {
     if (panning.dir) acaoRapida(panning);
     else cliqueMapa(panning.p);
   }
@@ -4390,6 +4433,7 @@ function aplicarPapelUI() {
   document.body.dataset.papel = papel;
   document.body.dataset.funcao = papel === 'atendente' ? (funcao || 'chefe') : 'todos';
   posicionarCaso();
+  if (papel === 'atendente' && funcao === 'espectador') return;
   if (papel === 'atendente') {
     $('msg').textContent = funcao === 'resgate' ? 'Líder de resgate: aguardando o início do cenário. Monte a área de concentração de vítimas, a triagem e comande o CRS e o SME.' : 'Chefe de equipe: aguardando o início do cenário. Posicione os CCI, as áreas e comande as ações.';
   }
@@ -4409,6 +4453,7 @@ function restritoAoChefe(c) {
   return (u && (u.tipo === 'AB' || u.tipo === 'AP')) || (c.tipo === 'add' && RESTRITO_CHEFE.includes(c.item));   // o líder de resgate também pode mudar o PCM de lugar
 }
 function executar(c) {
+  if (funcao === 'espectador' && papel === 'atendente') return;   // espectador só assiste
   if (funcao === 'resgate' && papel === 'atendente') {
     if (restritoAoChefe(c)) { $('msg').textContent = 'Os CCI e as áreas de combate são do chefe de equipe. Faça o pedido a ele.'; return; }
     c = { ...c, func:'resgate' };
@@ -4898,11 +4943,12 @@ $('copiarSala').onclick = () => {
 $('modoAp').onclick = () => entrarSala('apresentador');
 $('modoChefe').onclick = () => { funcao = 'chefe'; entrarSala('atendente'); };
 $('modoLider').onclick = () => { funcao = 'resgate'; entrarSala('atendente'); };
+$('modoEspect').onclick = () => { funcao = 'espectador'; entrarSala('atendente'); };
 $('modoLocal').onclick = () => entrarSala('local');
 // Link com o código já preenchido (#sala=CODIGO)
 (function () {
   const m = location.hash.match(/sala=([A-Za-z0-9]{6})/);
-  if (m) { $('codEntrada').value = m[1].toUpperCase(); $('entradaMsg').textContent = 'Código da sala preenchido. Escolha entrar como chefe de equipe ou líder de resgate.'; }
+  if (m) { $('codEntrada').value = m[1].toUpperCase(); $('entradaMsg').textContent = 'Código da sala preenchido. Escolha entrar como chefe de equipe, líder de resgate ou espectador.'; }
 })();
 
 // ---------- Mover o mapa com W, A, S, D (segurando, como em outros jogos) ----------
@@ -4939,6 +4985,7 @@ function loop(t) {
   desenhar();
   atualizarUI();
   atualizarDock();
+  try { atualizarSons(); } catch (e) {}
   {
     const hb = $('hud').getBoundingClientRect().bottom;
     $('dock').style.top = (hb + 6) + 'px';
