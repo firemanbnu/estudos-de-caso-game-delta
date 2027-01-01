@@ -155,6 +155,7 @@
   #barra { background:var(--vidro); border:1px solid var(--borda); border-radius:14px; box-shadow:0 8px 28px rgba(0,0,0,.4); }
   #barra [data-add="AB"], #barra [data-add="AP"], #barra [data-add="UR"] { background:linear-gradient(180deg,#facc15,#eab308); color:#1f2937; }
   #barra [data-add="AMB"] { background:linear-gradient(180deg,#f8fafc,#e2e8f0); color:#b91c1c; }
+  #barra [data-add][hidden] { display:none !important; }
   #barra [data-add="CMD"] { background:linear-gradient(180deg,#a855f7,#7e22ce); }
   #menuUnid { background:var(--vidro); border:1px solid var(--borda); border-radius:12px; animation:surge .12s ease-out; }
   #menuUnid button { background:rgba(255,255,255,0.06); box-shadow:none; font-weight:500; }
@@ -500,6 +501,8 @@
       <button data-pedido="cab" class="sec">Cabeceira para pouso</button>
       <button data-pedido="eta" class="sec">Tempo previsto</button>
       <button data-pedido="local" class="sec">Local da ocorrência</button>
+      <button data-pedido="trator" class="sec">Trator para rebocar aeronave</button>
+      <button data-pedido="desatolar" class="sec">Trator para desatolar viatura</button>
     </div>
     <div id="twrRespostas" class="peq">Nenhuma resposta da TWR ainda.</div>
   </section>
@@ -1048,8 +1051,23 @@ function acionarAlarme(tipo) {
   if (papel === 'local') dispararAlarme(tipo);
   else $('msg').textContent = (tipo === 'socorro' ? 'Alarme de socorro' : 'Alarme de urgência') + ' acionado na tela do chefe de equipe.';
 }
-const VEL_TAXI = KMH(20), VEL_TRATOR = KMH(20), VEL_REBOQUE = KMH(8), BARRA_REBOQUE = 3;
-const extraPorId = id => extras.find(e => e.id === id) || null;
+let tratoresVolta = [];   // tratores que terminaram o serviço e voltam pelas vias à base de tratores
+function tratorVolta(T) {
+  if (!T) return;
+  const rota = rotaPelasRuas(T, TRATOR_BASE).concat([{ x:TRATOR_BASE.x, y:TRATOR_BASE.y }]);
+  tratoresVolta.push({ x:T.x, y:T.y, h:T.h || 0, rota });
+}
+function moverTratoresVolta(dt) { tratoresVolta = tratoresVolta.filter(T => !andarRota(T, T.rota, VEL_TRATOR, dt)); }
+const VEL_TAXI = KMH(20), VEL_TRATOR = KMH(24), VEL_REBOQUE = KMH(9.6), BARRA_REBOQUE = 3;
+const extraPorId = id => id === '__caso' ? (inc || null) : (extras.find(e => e.id === id) || null);
+// Aeronave do caso parada: a torre pode rebocá-la com trator, como as outras aeronaves
+function podeRebocarCaso() { return papel !== 'atendente' && estado === 'andamento' && inc && !inc.movendo && AE.spec; }
+function abrirMenuAeroCaso(x, y) {
+  inc.id = '__caso'; inc.comp = AE.spec.comp; inc.env = AE.spec.env;
+  const itens = [['Rebocar com trator (traçar o destino)', () => iniciarRotaExtra(inc, 'trator')]];
+  if (inc.mov) itens.push(['Parar o reboque', () => { inc.mov = null; inc.trator = null; }]);
+  menuEscolha({ id:'Aeronave' }, AE.spec.nome || 'do caso', itens, x, y);
+}
 const medExtra = e => ({ hl:e.comp / M_POR_PX / 2, hs:e.env / M_POR_PX / 2 });
 const narizExtra = (e, folga = 0) => { const m = medExtra(e); return { x:e.x + Math.cos(e.h) * (m.hl + folga), y:e.y + Math.sin(e.h) * (m.hl + folga) }; };
 function extraEm(p) {
@@ -1122,7 +1140,7 @@ function andarRota(o, rota, vel, dt) {
   return !rota.length;
 }
 function moverExtras(dt) {
-  for (const e of extras) {
+  for (const e of (inc && inc.mov ? extras.concat([inc]) : extras)) {
     const M = e.mov; if (!M) continue;
     const m = medExtra(e);
     if (M.modo === 'proprio') {
@@ -1141,7 +1159,7 @@ function moverExtras(dt) {
         arrastarPor(e, T, m.hl + BARRA_REBOQUE);
         if (fim) { M.fase = 'fim'; M.t = 3; }
       } else if (M.fase === 'fim') {
-        M.t -= dt; if (M.t <= 0) { e.trator = null; e.mov = null; }
+        M.t -= dt; if (M.t <= 0) { tratorVolta(e.trator); e.trator = null; e.mov = null; }
       }
     }
   }
@@ -1195,7 +1213,7 @@ function verificarAlagamento(dt) {
         const fim = andarRota(T, R.leva, VEL_REBOQUE, dt);
         arrastarPor(u, T, REBOQUE_VTR); u.h = Math.atan2(T.y - u.y, T.x - u.x);
         if (fim) { R.fase = 'fim'; R.t = 3; u.atolada = dentroAlag(u); }
-      } else if (R.fase === 'fim') { R.t -= dt; if (R.t <= 0) delete u.reboque; }
+      } else if (R.fase === 'fim') { R.t -= dt; if (R.t <= 0) { tratorVolta(R.trator); delete u.reboque; } }
       continue;
     }
     if (!u.atolada && dentroAlag(u)) atolar(u);
@@ -1602,6 +1620,7 @@ function tick(dt) {
   separarViaturas();
   if (pausado) return;
   moverExtras(dt);
+  moverTratoresVolta(dt);
   moverEscada(dt);
   verificarAlagamento(dt);
   saidasProgramadas(dt);
@@ -1908,6 +1927,35 @@ function desenharAviao(x, y, h) {
   for (const p of portas) { ctx.fillStyle = p.armada ? '#fb923c' : '#334155'; ctx.fillRect(p.lx - 3, p.ly - 1.5, 6, 3); }
   ctx.restore();
 }
+// Trator rebocador de aeronave: baixo e comprido, amarelo, quatro rodas, cabine lateral e giroflex piscando
+function desenharTrator(T) {
+  const k = 1 / cam.s, pisca = Math.floor(performance.now() / 350) % 2 === 0;
+  ctx.save(); ctx.translate(T.x, T.y); ctx.rotate(T.h || 0);
+  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(-3.1, -1.2, 7, 3);   // sombra
+  ctx.fillStyle = '#111827';   // rodas
+  for (const [x, y] of [[-2.3, -1.75], [1.5, -1.75], [-2.3, 1.2], [1.5, 1.2]]) ctx.fillRect(x, y, 1.3, 0.55);
+  // chassi com frente chanfrada
+  ctx.fillStyle = '#facc15'; ctx.strokeStyle = '#1f2937'; ctx.lineWidth = 0.6 * k * 1.6;
+  ctx.beginPath(); ctx.moveTo(-3.5, -1.45); ctx.lineTo(2.8, -1.45); ctx.lineTo(3.5, -0.9); ctx.lineTo(3.5, 0.9); ctx.lineTo(2.8, 1.45); ctx.lineTo(-3.5, 1.45); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 0.18;
+  ctx.beginPath(); ctx.moveTo(-3.2, -1.1); ctx.lineTo(2.6, -1.1); ctx.moveTo(-3.2, 1.1); ctx.lineTo(2.6, 1.1); ctx.stroke();
+  // faixas de sinalização na traseira
+  for (let i = 0; i < 3; i++) { ctx.fillStyle = i % 2 ? '#111827' : '#facc15'; ctx.fillRect(-3.5, -1.45 + i * 0.97, 0.45, 0.97); }
+  // cabine do operador (lado esquerdo, vidro escuro)
+  ctx.fillStyle = '#374151'; ctx.fillRect(-0.9, -1.35, 2.1, 1.3);
+  ctx.fillStyle = '#7dd3fc'; ctx.fillRect(0.75, -1.25, 0.35, 1.1);
+  // engate na frente
+  ctx.fillStyle = '#4b5563'; ctx.fillRect(3.5, -0.25, 0.6, 0.5);
+  // giroflex
+  ctx.fillStyle = pisca ? '#fef08a' : '#a16207'; ctx.strokeStyle = '#1f2937'; ctx.lineWidth = 0.12; ctx.beginPath(); ctx.arc(0.15, -0.7, 0.34, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  if (pisca) { ctx.fillStyle = 'rgba(254,240,138,0.35)'; ctx.beginPath(); ctx.arc(0.15, -0.7, 1.4, 0, Math.PI * 2); ctx.fill(); }
+  ctx.restore();
+}
+function desenharTratorCaso() {
+  const T = inc && inc.trator; if (!T) return;
+  if (inc.mov && inc.mov.fase === 'leva') { const N = narizExtra(inc); ctx.strokeStyle = '#111'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(T.x, T.y); ctx.lineTo(N.x, N.y); ctx.stroke(); }
+  desenharTrator(T);
+}
 function desenharExtras() {
   const k = 1/cam.s, adm = papel !== 'atendente';
   for (const e of extras) {
@@ -1931,11 +1979,7 @@ function desenharExtras() {
         const N = narizExtra(e);
         ctx.strokeStyle = '#111'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(T.x, T.y); ctx.lineTo(N.x, N.y); ctx.stroke();
       }
-      ctx.save(); ctx.translate(T.x, T.y); ctx.rotate(T.h || 0);
-      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(-2.6, -1.2, 6, 3.4);
-      ctx.fillStyle = '#eab308'; ctx.strokeStyle = '#111'; ctx.lineWidth = 0.5; ctx.fillRect(-3, -1.7, 6, 3.4); ctx.strokeRect(-3, -1.7, 6, 3.4);
-      ctx.fillStyle = '#1f2937'; ctx.fillRect(0.6, -1.2, 1.8, 2.4);
-      ctx.restore();
+      desenharTrator(T);
     }
     if (adm) {
       ctx.font = `bold ${11*zt()}px sans-serif`; ctx.lineWidth = 3*k; ctx.strokeStyle = 'rgba(0,0,0,0.75)'; ctx.fillStyle = '#fde68a'; ctx.textAlign = 'center';
@@ -1954,11 +1998,7 @@ function desenharExtras() {
   for (const u of unidades) {
     const R = u.reboque, T = R && R.trator; if (!T) continue;
     if (R.fase === 'leva') { ctx.strokeStyle = '#111'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(T.x, T.y); ctx.lineTo(u.x, u.y); ctx.stroke(); }
-    ctx.save(); ctx.translate(T.x, T.y); ctx.rotate(T.h || 0);
-    ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(-2.6, -1.2, 6, 3.4);
-    ctx.fillStyle = '#eab308'; ctx.strokeStyle = '#111'; ctx.lineWidth = 0.5; ctx.fillRect(-3, -1.7, 6, 3.4); ctx.strokeRect(-3, -1.7, 6, 3.4);
-    ctx.fillStyle = '#1f2937'; ctx.fillRect(0.6, -1.2, 1.8, 2.4);
-    ctx.restore();
+    desenharTrator(T);
     if (adm && R.fase !== 'fim') {
       const rota = R.fase === 'ida' ? R.ida.concat(R.leva || []) : (R.leva || []);
       if (rota && rota.length) { ctx.setLineDash([5*k, 4*k]); ctx.strokeStyle = 'rgba(253,230,138,0.85)'; ctx.lineWidth = 1.5*k; ctx.beginPath(); ctx.moveTo(T.x, T.y); for (const q of rota) ctx.lineTo(q.x, q.y); ctx.stroke(); ctx.setLineDash([]); }
@@ -3062,7 +3102,8 @@ function desenhar() {
     if (a.tipo === 'TRI' || a.tipo === 'TRA' || a.tipo === 'ACV') {
       // só existe uma de cada: escrito por extenso, sem número, no tamanho das inscrições PCM e SME
       ctx.save(); ctx.font = `bold ${Math.max(13*zt()*0.3, 7/cam.s)}px sans-serif`; ctx.lineWidth = 2*k; ctx.textAlign = 'center';
-      txt(a.tipo === 'TRI' ? 'Triagem' : a.tipo === 'TRA' ? 'Transporte' : 'ACV', a.x, a.y - a.r - 3*zt()); ctx.restore();
+      const K = a.k || 1, topo = a.tipo === 'TRI' ? a.y - 5 * K : a.tipo === 'TRA' ? a.y - 8 * K : a.y - a.r;   // borda de cima do desenho da área
+      txt(a.tipo === 'TRI' ? 'Triagem' : a.tipo === 'TRA' ? 'Transporte' : 'ACV', a.x, topo - 1.2*zt()); ctx.restore();
     } else txt(a.id + ' (' + n + ')', a.x - 30*zt(), a.y - a.r - 6*zt());
   }
 
@@ -3139,6 +3180,8 @@ function desenhar() {
   }
 
   desenharExtras();
+  desenharTratorCaso();
+  for (const T of tratoresVolta) desenharTrator(T);
   // espuma no solo: por baixo da aeronave
   desenharEspumaChao();
   desenharEspuma(false);
@@ -3336,7 +3379,8 @@ cv.addEventListener('mousedown', e => {
     if ((papel === 'apresentador' || !selId) && aeroPrincipalEm(p)) {
       aeroSel = 'main';
       const A = aeroSelObj();
-      if (A && A.pode) aeroDrag = { dx:A.x - p.x, dy:A.y - p.y };
+      if (A && A.pode) aeroDrag = { dx:A.x - p.x, dy:A.y - p.y, cx:e.clientX, cy:e.clientY, moved:false };
+      else if (podeRebocarCaso()) abrirMenuAeroCaso(e.clientX + 14, e.clientY + 14);
       return;
     }
   }
@@ -3348,7 +3392,10 @@ cv.addEventListener('mousedown', e => {
 });
 window.addEventListener('mousemove', e => {
   if (rotAero) { const p = toWorld(e.clientX, e.clientY); rotAero.girar(Math.atan2(p.y - rotAero.y, p.x - rotAero.x)); return; }
-  if (aeroDrag) { const p = toWorld(e.clientX, e.clientY), A = aeroSelObj(); if (A && A.pode) A.mover(p.x + aeroDrag.dx, p.y + aeroDrag.dy); return; }
+  if (aeroDrag) {
+    if (!aeroDrag.moved && Math.hypot(e.clientX - aeroDrag.cx, e.clientY - aeroDrag.cy) > 4) aeroDrag.moved = true;
+    const p = toWorld(e.clientX, e.clientY), A = aeroSelObj(); if (aeroDrag.moved && A && A.pode) A.mover(p.x + aeroDrag.dx, p.y + aeroDrag.dy); return;
+  }
   if (posDrag && cfgPrevP) {
     const p = toWorld(e.clientX, e.clientY), q = posDrag.id === '__pcm' ? cfgPrevPCM : cfgPrevP[posDrag.id];
     if (q) {
@@ -3419,6 +3466,7 @@ window.addEventListener('mousemove', e => {
   }
 });
 window.addEventListener('mouseup', e => {
+  if (aeroDrag && !aeroDrag.moved && !rotAero && podeRebocarCaso()) { aeroDrag = null; abrirMenuAeroCaso(e.clientX + 14, e.clientY + 14); return; }   // clique sem arrastar: menu da aeronave (reboque)
   if (rotAero || aeroDrag) { rotAero = null; aeroDrag = null; separarViaturas(); return; }
   if (posDrag) { if (posDrag.moveu) { posDragFim = true; montarPosCfg(); mostrarPcmInfo(); } posDrag = null; return; }
   if (alagTraco) {
@@ -3570,6 +3618,11 @@ function atualizarPlace() {
 // CCI 1 um pouco à direita da frente do SESCINC; à esquerda dele o CCI 2, depois o CRS e depois a ambulância.
 // O PCM fica sempre atrás do CRS, onde quer que o CRS esteja. Rota e movimento continuam manuais.
 const ACIONA = { AB:{ id:'CCI 1', vaga:0 }, AP:{ id:'CCI 2', vaga:1 }, UR:{ id:'CRS', vaga:2 }, AMB:{ id:'SME', vaga:3 }, CMD:{ id:'PCM' } };
+function origemDe(u) {
+  const k = Object.keys(ACIONA).find(t => ACIONA[t].id === u.id) || (u.tipo === 'AB' || u.tipo === 'AP' ? 'AB' : u.tipo);
+  if (k === 'CMD' && !PCM_SAIDA) return { x:BASE.x + 15 - 2 * 12, y:BASE.y - 20 + 14, h:-Math.PI / 2 };   // atrás da vaga do CRS
+  return posAcionamento(k);
+}
 function posAcionamento(tipo) {
   const frente = -Math.PI / 2, passo = 12;   // de frente para o norte (pista); 12 unidades ≈ 18 m entre as viaturas
   if (tipo === 'CMD' && PCM_SAIDA) return { x:PCM_SAIDA.x, y:PCM_SAIDA.y, h:PCM_SAIDA.h };
@@ -3718,6 +3771,8 @@ function abrirMenuTecnica(u, x, y) {
 }
 function dispararAcao(u, act, pos) {
   const px = pos ? pos.x : innerWidth/2, py = pos ? pos.y : innerHeight/2;
+  if (act === 'pedirTrator') { executar({ tipo:'pedido', item:'desatolar', vtr:u.id }); $('msg').textContent = 'Pedido enviado à TWR: trator para desatolar a ' + u.id + '.'; return; }
+  if (act === 'origem') { executar({ tipo:'origem', id:u.id }); $('msg').textContent = u.id + ': retornando à origem.'; return; }
   if (act === 'combate') { abrirMenuAgente(u, px, py); return; }
   if (act === 'po') {
     if (!inc || estado !== 'andamento') { $('msg').textContent = 'O pó químico só pode ser usado com o caso em andamento.'; return; }
@@ -3748,13 +3803,15 @@ document.querySelectorAll('#barraCmd [data-acao]').forEach(b => b.onclick = () =
 // Menu de comandos ao clicar sobre a viatura: fecha ao escolher um comando, ao clicar fora ou com Esc
 let menuUnidId = null;
 function fecharMenu() { $('menuUnid').style.display = 'none'; menuUnidId = null; }
-const ROTULO_MENU = { base:'Reabastecer', parado:'Parar' };
+const ROTULO_MENU = { base:'Reabastecer', parado:'Parar', origem:'Retornar à origem', pedirTrator:'Pedir trator à torre para desatolar' };
 function abrirMenuUnidade(u, x, y) {
   const m = $('menuUnid'); m.innerHTML = '';
   const temComb = ocorrencias.some(o => o.tipo === 'comb' && !o.espuma);
   const opcoes = [...TIPOS[u.tipo].acoes];
   if (TIPOS[u.tipo].tanque && !opcoes.includes('base')) opcoes.push('base');
   if ((u.tipo === 'AB' || u.tipo === 'AP') && temComb && !opcoes.includes('espuma')) opcoes.push('espuma');
+  opcoes.push('origem');
+  if (u.atolada && !u.reboque && papel === 'atendente') opcoes.push('pedirTrator');
   const tit = document.createElement('div'); tit.className = 'tit'; tit.textContent = u.id + ' · ' + TIPOS[u.tipo].nome;
   m.appendChild(tit);
   for (const act of opcoes) {
@@ -3786,6 +3843,8 @@ $('barraRem').onclick = () => {
 };
 
 function atualizarBarra() {
+  // viatura já acionada não aparece mais para adicionar: o comando passa a ser pelo clique nela ou nos cartões do canto superior
+  document.querySelectorAll('#barra [data-add]').forEach(b => { const ac = ACIONA[b.dataset.add]; if (ac) { const ja = !!unidadePorId(ac.id); if (b.hidden !== ja) b.hidden = ja; } });
   const u = unidadePorId(selId), a = areaPorId(selAreaId);
   $('barra').classList.toggle('vazia', !u && !a && !placing);
   const key = (u ? 'u' + u.id + '|' + u.acao + '|' + (u.area || '') + '|' + !!u.atolada + (u.reboque ? u.reboque.fase : '') : a ? 'a' + a.id : 'n') + '|' + estado + '|' + areas.map(x => x.id).join(',') + '|' + ocorrencias.filter(o => o.tipo === 'comb' && !o.espuma).length;
@@ -4136,7 +4195,7 @@ function atualizarAvisos() {
 
 // ---------- TWR (controle) ----------
 // O atendente pede informações; o administrador responde com a ficha do caso.
-const TWR_ROTULO = { pax:'Passageiros', comb:'Combustível', pane:'Pane / emergência', cia:'Companhia', aero:'Tipo de aeronave', cab:'Cabeceira para pouso', eta:'Tempo previsto', local:'Local da ocorrência' };
+const TWR_ROTULO = { pax:'Passageiros', comb:'Combustível', pane:'Pane / emergência', cia:'Companhia', aero:'Tipo de aeronave', cab:'Cabeceira para pouso', eta:'Tempo previsto', local:'Local da ocorrência', trator:'Trator para rebocar aeronave', desatolar:'Trator para desatolar viatura' };
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
 function fichaCaso() {
   const cs = CASOS[selTipo.value];
@@ -4162,6 +4221,7 @@ function textoTWR(item) {
   if (item === 'cab') return f.cab;
   if (item === 'eta') return f.eta;
   if (item === 'local') return f.local;
+  if (item === 'trator' || item === 'desatolar') return 'trator acionado pela torre';
   return '';
 }
 // Administrador: responde ao pedido, liberando a informação ao atendente
@@ -4169,7 +4229,7 @@ function responderTWR(id, nd) {
   const p = twrPedidos.find(x => x.id === id);
   if (!p || p.status !== 'pendente') return;
   p.status = 'respondido';
-  twrRespostas.push(nd ? { id:p.id, item:p.item, texto:'não disponível', nd:true } : { id:p.id, item:p.item, texto:textoTWR(p.item) });
+  twrRespostas.push(nd ? { id:p.id, item:p.item, texto:'não disponível', nd:true } : { id:p.id, item:p.item, texto:textoTWR(p.item) + (p.vtr ? ' (' + p.vtr + ')' : '') });
 }
 function atualizarTwr() {
   // Administrador: lista de pedidos pendentes
@@ -4183,7 +4243,7 @@ function atualizarTwr() {
       box.innerHTML = '';
       pend.forEach(p => {
         const d = document.createElement('div'); d.className = 'linha';
-        d.innerHTML = '<span style="flex:1">' + TWR_ROTULO[p.item] + '</span><button data-resp="' + p.id + '">Responder</button><button class="sec" data-nd="' + p.id + '">Não disponível</button>';
+        d.innerHTML = '<span style="flex:1">' + TWR_ROTULO[p.item] + (p.vtr ? ' · ' + esc(p.vtr) : '') + '</span><button data-resp="' + p.id + '">Responder</button><button class="sec" data-nd="' + p.id + '">Não disponível</button>';
         box.appendChild(d);
       });
     }
@@ -4339,6 +4399,15 @@ function aplicarComando(c, local) {
       else if (TIPOS[c.item]) {
         if (c.nome && unidadePorId(c.nome)) break;   // viatura já acionada: não cria outra
         const n = criarUnidade(c.item, c.x, c.y, c.nome); if (Number.isFinite(c.h)) n.h = c.h; unidades.push(n); if (local) selecionarUnidade(n.id, true);
+      }
+      break;
+    case 'origem':
+      // volta pelas vias ao ponto de onde saiu: CCI, CRS e SME em frente ao SESCINC, PCM no ponto de saída dele
+      if (u && estado !== 'encerrado' && !u.atolada && !u.reboque) {
+        if (u.id === 'CRS') { const pcm = unidadePorId('PCM'); if (pcm && pcm.segue) { delete pcm.segue; pcm.dest = null; pcm.rota = null; } }   // o PCM fica onde está
+        const q = origemDe(u);
+        u.acao = 'parado'; u.area = null; u.prog = 0; u.origem = null;
+        u.dest = { x:q.x, y:q.y }; u.rota = caminhoAte(u, q); u.posH = q.h;
       }
       break;
     case 'destino':
@@ -4526,7 +4595,10 @@ function aplicarComando(c, local) {
       break;
     }
     case 'pedido':
-      if (c.rid && !twrPedidos.some(p => p.id === c.rid)) twrPedidos.push({ id:c.rid, item:c.item, status:'pendente' });
+      if (c.rid && !twrPedidos.some(p => p.id === c.rid)) {
+        const vtr = c.item === 'desatolar' ? (c.vtr || unidades.filter(x => x.atolada && !x.reboque).map(x => x.id).join(', ')) : '';
+        twrPedidos.push({ id:c.rid, item:c.item, status:'pendente', vtr });
+      }
       break;
     case 'porta': {
       const p = portas.find(x => x.id === c.id);
@@ -4558,6 +4630,7 @@ function snapshotEstado() {
     avisos: avisos.map(a => ({ ...a })),
     espumaChao: espumaChao.map(b => ({ ...b })),
     alarme: alarme ? { ...alarme } : null,
+    tratoresVolta: tratoresVolta.map(T => ({ x:Math.round(T.x * 10) / 10, y:Math.round(T.y * 10) / 10, h:Math.round(T.h * 1000) / 1000, rota:[] })),
     extras: extras.map(e => ({ id:e.id, spec:e.spec, nome:e.nome, comp:e.comp, env:e.env, x:Math.round(e.x * 10) / 10, y:Math.round(e.y * 10) / 10, h:Math.round(e.h * 1000) / 1000,
       mov: e.mov ? { modo:e.mov.modo, fase:e.mov.fase || null } : null,
       trator: e.trator ? { x:Math.round(e.trator.x * 10) / 10, y:Math.round(e.trator.y * 10) / 10, h:Math.round((e.trator.h || 0) * 1000) / 1000 } : null }))
@@ -4607,6 +4680,7 @@ function aplicarEstado(s) {
   // alarme: o primeiro estado recebido só registra o que já havia; um alarme novo toca na tela do chefe de equipe
   if (alarmeVisto === null) alarmeVisto = s.alarme ? s.alarme.id : '';
   else if (s.alarme && s.alarme.id !== alarmeVisto) { alarmeVisto = s.alarme.id; if (funcao === 'chefe') dispararAlarme(s.alarme.tipo); }
+  tratoresVolta = s.tratoresVolta || [];
   {
     const ant = new Map(extras.map(e => [e.id, e]));
     extras = (s.extras || []).map(n => {
