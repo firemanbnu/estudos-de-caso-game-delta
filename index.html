@@ -3059,7 +3059,11 @@ function desenhar() {
     }
     const n = unidades.filter(u => u.area === a.id).length;
     ctx.fillStyle = '#fff'; ctx.strokeStyle = 'rgba(0,0,0,0.75)'; ctx.lineWidth = 3*k;
-    txt(a.id + ' (' + n + ')', a.x - 30*zt(), a.y - a.r - 6*zt());
+    if (a.tipo === 'TRI' || a.tipo === 'TRA' || a.tipo === 'ACV') {
+      // só existe uma de cada: escrito por extenso, sem número, no tamanho das inscrições PCM e SME
+      ctx.save(); ctx.font = `bold ${Math.max(13*zt()*0.3, 7/cam.s)}px sans-serif`; ctx.lineWidth = 2*k; ctx.textAlign = 'center';
+      txt(a.tipo === 'TRI' ? 'Triagem' : a.tipo === 'TRA' ? 'Transporte' : 'ACV', a.x, a.y - a.r - 3*zt()); ctx.restore();
+    } else txt(a.id + ' (' + n + ')', a.x - 30*zt(), a.y - a.r - 6*zt());
   }
 
   // base SESCINC
