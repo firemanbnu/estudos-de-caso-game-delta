@@ -1073,6 +1073,43 @@ function arrastarPor(e, H, L) {
   const dx = e.x - H.x, dy = e.y - H.y, d = Math.hypot(dx, dy) || 1;
   e.x = H.x + dx / d * L; e.y = H.y + dy / d * L; e.h = Math.atan2(-dy, -dx);
 }
+// Caminhão escada: vem da frente do SESCINC pelas vias e encosta a escada na porta mais perto do CRS
+function chamarEscada(u) {
+  let P = null, dm = Infinity;
+  for (const pt of portas) { const w = aeroParaMundo(pt.lx, pt.ly), d = Math.hypot(w.x - u.x, w.y - u.y); if (d < dm) { dm = d; P = pt; } }
+  if (!P) return;
+  const D = aeroParaMundo(P.lx, P.ly), sg = P.ly < 0 ? -1 : 1, O = aeroParaMundo(P.lx, P.ly + sg * 6);
+  let nx = O.x - D.x, ny = O.y - D.y; const nn = Math.hypot(nx, ny) || 1; nx /= nn; ny /= nn;
+  const C = { x:D.x + nx * 12, y:D.y + ny * 12 };
+  const rota = rotaPelasRuas(BASE, C).concat([{ x:C.x, y:C.y }]);
+  inc.escada = { x:BASE.x, y:BASE.y, h:0, fase:'ida', rota, cx:C.x, cy:C.y, px:D.x, py:D.y, fx:D.x + nx * 6, fy:D.y + ny * 6, nx, ny, porta:P.id };
+  $('msg').textContent = 'Sem escorregadeira aberta: o caminhão escada está indo encostar na porta ' + (P.nome || P.id) + '.';
+}
+function moverEscada(dt) {
+  const E = inc && inc.escada; if (!E || E.fase !== 'ida') return;
+  if (andarRota(E, E.rota, KMH(40), dt)) { E.fase = 'encostada'; E.x = E.cx; E.y = E.cy; E.h = Math.atan2(-E.ny, -E.nx); }
+}
+function desenharEscada() {
+  const E = inc && inc.escada; if (!E) return;
+  const k = 1 / cam.s;
+  if (E.fase === 'encostada') {
+    // escada da porta até o caminhão
+    const px = -E.ny, py = E.nx, w = 1.4;
+    ctx.fillStyle = '#cbd5e1'; ctx.strokeStyle = 'rgba(0,0,0,0.7)'; ctx.lineWidth = k;
+    ctx.beginPath(); ctx.moveTo(E.px + px * w, E.py + py * w); ctx.lineTo(E.cx - E.nx * 4 + px * w, E.cy - E.ny * 4 + py * w);
+    ctx.lineTo(E.cx - E.nx * 4 - px * w, E.cy - E.ny * 4 - py * w); ctx.lineTo(E.px - px * w, E.py - py * w); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle = '#475569'; ctx.lineWidth = 0.35;
+    for (let i = 1; i < 8; i++) { const f = i / 8, x = E.px + (E.cx - E.nx * 4 - E.px) * f, y = E.py + (E.cy - E.ny * 4 - E.py) * f; ctx.beginPath(); ctx.moveTo(x + px * w, y + py * w); ctx.lineTo(x - px * w, y - py * w); ctx.stroke(); }
+  }
+  ctx.save(); ctx.translate(E.x, E.y); ctx.rotate(E.h || 0);
+  ctx.fillStyle = '#f8fafc'; ctx.strokeStyle = 'rgba(0,0,0,0.8)'; ctx.lineWidth = k;
+  ctx.fillRect(-4, -1.8, 8, 3.6); ctx.strokeRect(-4, -1.8, 8, 3.6);
+  ctx.fillStyle = '#2563eb'; ctx.fillRect(2.2, -1.8, 1.8, 3.6);   // cabine
+  ctx.restore();
+  ctx.font = `bold ${Math.max(13*zt()*0.3, 7/cam.s)}px sans-serif`; ctx.lineWidth = 2*k; ctx.textAlign = 'center';
+  ctx.strokeStyle = 'rgba(0,0,0,0.8)'; ctx.fillStyle = '#fff';
+  ctx.strokeText('ESCADA', E.x, E.y - 5*zt()); ctx.fillText('ESCADA', E.x, E.y - 5*zt()); ctx.textAlign = 'left';
+}
 function andarRota(o, rota, vel, dt) {
   let passo = vel * dt;
   while (passo > 1e-6 && rota.length) {
@@ -1425,13 +1462,27 @@ function statusDe(u) {
   if (u.acao === 'atendimento' && areas.some(x => x.tipo === 'TRI')) return 'Equipe em atendimento na triagem';
   if (u.acao === 'atendimento' && naAreaAT(u)) return 'Atuando: atendimento na área ' + a.id;
   if (u.acao === 'proteger' && !jatoChega(u)) return 'Fora do alcance do jato (70 m)';
+  if (u.acao === 'resgate' && inc.escada && inc.escada.fase === 'ida' && !portas.some(p => p.armada)) return 'Aguardando o caminhão escada encostar';
   if (DIST(u, inc) > RANGE) return u.acao === 'resgate' ? 'Longe da aeronave: aproxime o CRS para resgatar' : 'Aguardando posicionamento na aeronave';
   if (u.acao === 'proteger') return u.tanque > 0 ? 'Protegendo com ' + (u.agente === 'espuma' ? 'espuma' : 'água') + ' · vazão ' + (u.vazao === 'baixa' ? 'baixa' : 'alta') : 'Sem água';
   return 'Atuando: ' + (u.acao === 'combate' ? 'apagar fogo com ' + (u.agente === 'espuma' ? 'espuma' : 'água') : ACAO_ROTULO[u.acao]);
 }
-function selecionarUnidade(id) {
-  if (modoRota && modoRota.id !== id) concluirRota();   // outra viatura: a rota da anterior termina aqui
+function selecionarUnidade(id, semRota) {
+  if (modoRota && modoRota.id !== id) {
+    if (modoRota.auto && modoRota.pts.length < 2) modoRota = null;   // rota automática sem pontos: só troca de viatura
+    else concluirRota();   // outra viatura: a rota da anterior termina aqui
+  }
   selId = id; selAreaId = null;
+  if (!semRota) rotaAutomatica(unidadePorId(id));
+}
+// Depois que a aeronave parou, selecionar uma viatura que ainda não está na ocorrência já abre "Traçar rota":
+// é só ir clicando os pontos e concluir (Enter, duplo clique ou Concluir rota)
+function rotaAutomatica(u) {
+  if (!u || modoRota || papel === 'apresentador' || estado !== 'andamento' || !inc || inc.movendo) return;
+  if (placing || modoTrajeto || modoExtra || placingExtra || modoAlvo || cfgAberta) return;
+  if (u.dest || u.posPend || u.atolada || u.reboque || u.segue || DIST(u, inc) <= RANGE) return;
+  if (funcao === 'resgate' && papel === 'atendente' && (u.tipo === 'AB' || u.tipo === 'AP')) return;
+  iniciarRota(u); modoRota.auto = true;
 }
 function selecionarArea(id) { selAreaId = id; selId = null; }
 
@@ -1551,6 +1602,7 @@ function tick(dt) {
   separarViaturas();
   if (pausado) return;
   moverExtras(dt);
+  moverEscada(dt);
   verificarAlagamento(dt);
   saidasProgramadas(dt);
   pessoas.forEach(q => { q.t += dt / 3; });
@@ -1559,6 +1611,11 @@ function tick(dt) {
     // sem área de concentração criada, a pessoa espera perto da aeronave; com ela, segue para lá
     let alvo = null;
     const acvs = areas.filter(x => x.tipo === 'ACV');
+    if (q.desce) {   // descendo a escada do caminhão escada, devagar, até o pé dela
+      const dx = q.desce.x - q.x, dy = q.desce.y - q.y, d = Math.hypot(dx, dy), passo = 5 * dt;
+      if (d <= passo) { q.x = q.desce.x; q.y = q.desce.y; delete q.desce; } else { q.x += dx / d * passo; q.y += dy / d * passo; }
+      continue;
+    }
     if (q.est === 'triado' || q.est === 'transp' || q.est === 'tra') alvo = { x:q.tx, y:q.ty };
     else if (acvs.length) {
       const acv = acvs.reduce((m, x) => Math.hypot(x.x - q.x, x.y - q.y) < Math.hypot(m.x - q.x, m.y - q.y) ? x : m);
@@ -1692,15 +1749,24 @@ function tick(dt) {
     } else if (u.acao === 'poRecolher') {
       const R = linhasRecolher(u);
       if (!R.length || R.every(l => l.fim)) { u.acao = 'parado'; u.poUlt = null; }
+    } else if (u.acao === 'resgate' && emCena && inc.pax > 0 && !inc.movendo && !portas.some(p => p.armada) && !(inc.escada && inc.escada.fase === 'encostada')) {
+      // nenhuma escorregadeira aberta: chama o caminhão escada para encostar na porta mais perto do CRS
+      if (!inc.escada) chamarEscada(u);
+      usou.add(u.id);
     } else if (u.acao === 'resgate' && emCena && inc.pax > 0 && !inc.movendo) {
       u.prog += dt; usou.add(u.id);
       if (u.prog >= 6) {
         u.prog = 0; inc.pax--;
-        // sai pela porta mais próxima do CRS e segue andando até a área de reunião
-        let d0 = null, dm = Infinity;
-        for (const pt of portas) { const w = aeroParaMundo(pt.lx, pt.ly), d = Math.hypot(w.x - u.x, w.y - u.y); if (d < dm) { dm = d; d0 = w; } }
+        // sai pela porta com escorregadeira mais perto do CRS, ou desce pela escada do caminhão escada, e segue andando até a área de reunião
+        let d0 = null, dm = Infinity, pe = null;
+        const E = inc.escada && inc.escada.fase === 'encostada' && !portas.some(p => p.armada) ? inc.escada : null;
+        if (E) { d0 = { x:E.px, y:E.py }; pe = { x:E.fx, y:E.fy }; }
+        else for (const pt of portas.filter(p => p.armada)) { const w = aeroParaMundo(pt.lx, pt.ly), d = Math.hypot(w.x - u.x, w.y - u.y); if (d < dm) { dm = d; d0 = w; } }
         const r0 = Math.random(), cat = r0 < 0.15 ? 'R' : r0 < 0.40 ? 'A' : r0 < 0.92 ? 'V' : 'C';
-        if (d0) {
+        if (d0 && pe) {
+          const ox = pe.x - d0.x, oy = pe.y - d0.y, on = Math.hypot(ox, oy) || 1, ang = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random());
+          caminhantes.push({ x:d0.x, y:d0.y, desce:{ x:pe.x, y:pe.y }, cat, est:'espera', wx:pe.x + ox / on * 6 + (Math.random() - 0.5) * 6, wy:pe.y + oy / on * 6 + (Math.random() - 0.5) * 6, rx:Math.cos(ang) * rr, ry:Math.sin(ang) * rr });
+        } else if (d0) {
           const ox = d0.x - inc.x, oy = d0.y - inc.y, on = Math.hypot(ox, oy) || 1, ang = Math.random() * Math.PI * 2, rr = Math.sqrt(Math.random());
           caminhantes.push({ x:d0.x, y:d0.y, cat, est:'espera', wx:d0.x + ox / on * 9 + (Math.random() - 0.5) * 6, wy:d0.y + oy / on * 9 + (Math.random() - 0.5) * 6, rx:Math.cos(ang) * rr, ry:Math.sin(ang) * rr });
         }
@@ -2393,7 +2459,8 @@ function desenharJatos() {
         }
         ctx.globalAlpha = 1;
       } else {
-        const d = T.alvoD, lat = Math.sin(t * 1.8) * T.varre;
+        // rolagem: o jato cai logo à frente do caminhão, varrendo; a manta de espuma se espalha dali até a aeronave
+        const d = u.tec === 'rolagem' ? 14 * zt() + 6 : T.alvoD, lat = Math.sin(t * 1.8) * T.varre;
         jatoAte(u, u.x + g.ux * d + g.px * lat, u.y + g.uy * d + g.py * lat, false, true);
       }
     }
@@ -2937,8 +3004,8 @@ function desenharVeiculo(u) {
   ctx.font = `bold ${13*zt()}px sans-serif`; ctx.lineWidth = 3*k;
   ctx.strokeStyle = 'rgba(0,0,0,0.8)'; ctx.fillStyle = '#fff';
   const rotU = (u.tipo === 'AB' || u.tipo === 'AP') ? (u.reserva ? 'reserva' : '') : u.id + (u.reserva ? ' (reserva)' : '');
-  if (rotU && (u.tipo === 'CMD' || u.tipo === 'AMB')) {
-    // PCM e SME: sigla 70% menor, sem ficar menor que 7 px na tela, centralizada logo acima da viatura
+  if (rotU && (u.tipo === 'CMD' || u.tipo === 'AMB' || u.tipo === 'UR')) {
+    // PCM, SME e CRS: sigla 70% menor, sem ficar menor que 7 px na tela, centralizada logo acima da viatura
     ctx.font = `bold ${Math.max(13*zt()*0.3, 7/cam.s)}px sans-serif`; ctx.lineWidth = 2*k; ctx.textAlign = 'center';
     ctx.strokeText(rotU, u.x, u.y - 8*zt()); ctx.fillText(rotU, u.x, u.y - 8*zt()); ctx.textAlign = 'left';
   } else if (rotU) { ctx.strokeText(rotU, u.x - 10*zt(), u.y - 13*zt()); ctx.fillText(rotU, u.x - 10*zt(), u.y - 13*zt()); }
@@ -3084,6 +3151,7 @@ function desenhar() {
   // O atendente não vê a aeronave, a trajetória nem as escorregadeiras antes do início do cenário
   const apresentador = papel !== 'atendente';
   if (inc || apresentador) desenharEscorregadeiras();
+  desenharEscada();
   desenharPessoas();
   if (!inc && apresentador) desenharAeronavePreview();
   if (apresentador && aeroSel) {
@@ -3188,7 +3256,7 @@ cv.addEventListener('mousedown', e => {
     if (cfgAberta) return;
     // botão do meio sobre uma viatura: segurar e arrastar muda o lugar sem mudar a direção dela
     const pm = toWorld(e.clientX, e.clientY), um = papel !== 'apresentador' ? unidadeEm(pm) : null;
-    if (um) { midDrag = { u:um, h:um.h || 0, moved:false }; selecionarUnidade(um.id); return; }
+    if (um) { midDrag = { u:um, h:um.h || 0, moved:false }; selecionarUnidade(um.id, true); return; }
     const p = pm, o = combNaBorda(p);
     if (o) ocTraco = { o, pts:[p] };
     return;
@@ -4266,7 +4334,7 @@ function aplicarComando(c, local) {
       }
       else if (TIPOS[c.item]) {
         if (c.nome && unidadePorId(c.nome)) break;   // viatura já acionada: não cria outra
-        const n = criarUnidade(c.item, c.x, c.y, c.nome); if (Number.isFinite(c.h)) n.h = c.h; unidades.push(n); if (local) selecionarUnidade(n.id);
+        const n = criarUnidade(c.item, c.x, c.y, c.nome); if (Number.isFinite(c.h)) n.h = c.h; unidades.push(n); if (local) selecionarUnidade(n.id, true);
       }
       break;
     case 'destino':
