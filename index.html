@@ -370,6 +370,11 @@
         <div class="linha">X <input id="tx" type="number" min="0" max="1865" step="1"> Y <input id="ty" type="number" min="0" max="621" step="1"></div>
       </div>
       <div class="cfgItem">
+        <label class="cfgTit"><input type="radio" name="cfgAlvo" value="pcm"> Saída do PCM</label>
+        <div class="linha"><span id="pcmInfo" class="peq" style="flex:1">Atrás do CRS</span><button id="pcmLimpa" class="sec">Atrás do CRS</button></div>
+        <p class="peq">Clique no mapa para marcar onde o PCM fica parado. Arraste o PCM para mover e a bolinha laranja da frente para girar.</p>
+      </div>
+      <div class="cfgItem">
         <label class="cfgTit"><input type="radio" name="cfgAlvo" value="alag"> Alagamento</label>
         <div class="linha"><span id="lInfo" style="flex:1 1 100%">Alagamento: nenhuma área</span><button id="lDesf" class="sec">Desfazer última</button><button id="lRem" class="sec">Apagar todas</button></div>
       </div>
@@ -643,6 +648,10 @@ aplicarAbast(carregarAbast() || ABAST_PADRAO);
 const TRATOR_PADRAO = { x:863, y:490 };
 const TRATOR_BASE = { x:TRATOR_PADRAO.x, y:TRATOR_PADRAO.y };
 try { const t = JSON.parse(localStorage.getItem('sescinc-trator')); if (t && Number.isFinite(t.x) && Number.isFinite(t.y)) { TRATOR_BASE.x = clamp(t.x, 0, IMG_W); TRATOR_BASE.y = clamp(t.y, 0, IMG_H); } } catch (e) {}
+// Saída do PCM: onde ele aparece parado ao ser acionado (null = atrás do CRS)
+let PCM_SAIDA = null;
+function limparPcmSaida(v) { return v && Number.isFinite(v.x) && Number.isFinite(v.y) ? { x:clamp(v.x, 0, IMG_W), y:clamp(v.y, 0, IMG_H), h:Number.isFinite(v.h) ? v.h : -Math.PI / 2 } : null; }
+try { PCM_SAIDA = limparPcmSaida(JSON.parse(localStorage.getItem('sescinc-pcmsaida'))); } catch (e) { PCM_SAIDA = null; }
 function aplicarTratorBase(t) { if (t && Number.isFinite(t.x) && Number.isFinite(t.y)) { TRATOR_BASE.x = t.x; TRATOR_BASE.y = t.y; } }
 
 // Áreas de alagamento (configuráveis, opcionais): contornos desenhados à mão no mapa, em unidades do mapa
@@ -774,7 +783,7 @@ function ocEm(p) {
   return best;
 }
 let usou = new Set();
-let cfgPrevT = null;
+let cfgPrevT = null, cfgPrevPCM = null;
 let cfgAberta = false, cfgPrev = null, cfgPrevA = null, cfgPrevL = null, alagTraco = null, cfgPrevP = null;
 let painelAberto = true;
 let trajeto = [], modoTrajeto = false;
@@ -3087,7 +3096,7 @@ function desenhar() {
     if (cfgRotaPos) {
       // a viatura parada na frente do SESCINC, de onde a rota sai
       const t0 = TIPO_DE_ID(cfgRotaPos.id), p0 = cfgRotaPos.pts[0];
-      if (t0 && p0) { ctx.save(); ctx.globalAlpha = 0.95; desenharVeiculo({ id:cfgRotaPos.id, tipo:t0, x:p0.x, y:p0.y, h:-Math.PI / 2, acao:'parado' }); ctx.restore(); }
+      if (t0 && p0 && !(t0 === 'CMD' && cfgPrevPCM)) { ctx.save(); ctx.globalAlpha = 0.95; desenharVeiculo({ id:cfgRotaPos.id, tipo:t0, x:p0.x, y:p0.y, h:-Math.PI / 2, acao:'parado' }); ctx.restore(); }
       linha(cfgRotaPos.pts, 'rgba(251,146,60,1)'); ctx.fillStyle = '#fb923c'; for (const p of cfgRotaPos.pts) { ctx.beginPath(); ctx.arc(p.x, p.y, 2.5*k, 0, Math.PI*2); ctx.fill(); } }
     for (const id of POS_VTR) {
       const q = cfgPrevP[id]; if (!q) continue;
@@ -3103,6 +3112,14 @@ function desenhar() {
       }
     }
     ctx.textAlign = 'left';
+  }
+  if (cfgAberta && cfgPrevPCM) {
+    const q = cfgPrevPCM, hx = q.x + Math.cos(q.h) * ALCA_POS * zt(), hy = q.y + Math.sin(q.h) * ALCA_POS * zt();
+    ctx.save(); ctx.globalAlpha = 0.95; desenharVeiculo({ id:'PCM', tipo:'CMD', x:q.x, y:q.y, h:q.h, acao:'parado' }); ctx.restore();
+    ctx.strokeStyle = 'rgba(251,146,60,0.95)'; ctx.lineWidth = 1.5*k; ctx.beginPath(); ctx.moveTo(q.x, q.y); ctx.lineTo(hx, hy); ctx.stroke();
+    ctx.fillStyle = '#fb923c'; ctx.beginPath(); ctx.arc(hx, hy, 4*zt(), 0, Math.PI*2); ctx.fill();
+    ctx.font = `bold ${9*zt()}px sans-serif`; ctx.textAlign = 'center'; ctx.strokeStyle = 'rgba(0,0,0,0.8)'; ctx.lineWidth = 3*k; ctx.fillStyle = '#e9d5ff';
+    ctx.strokeText('SAÍDA DO PCM', q.x, q.y + 14*zt()); ctx.fillText('SAÍDA DO PCM', q.x, q.y + 14*zt()); ctx.textAlign = 'left';
   }
   if (cfgAberta) {
     for (const [pt, cor] of [[cfgPrev, '#22d3ee'], [cfgPrevA, '#38bdf8']]) {
@@ -3151,6 +3168,11 @@ cv.addEventListener('mousedown', e => {
   if (e.button === 2) { panning = { x:e.clientX, y:e.clientY, ox:cam.ox, oy:cam.oy, moved:false, dir:true }; return; }
   if (cfgAberta && e.button === 0 && cfgPrevP && !cfgRotaPos) {
     const p = toWorld(e.clientX, e.clientY);
+    if (cfgPrevPCM) {
+      const q = cfgPrevPCM, hx = q.x + Math.cos(q.h) * ALCA_POS * zt(), hy = q.y + Math.sin(q.h) * ALCA_POS * zt();
+      if (Math.hypot(p.x - hx, p.y - hy) * cam.s <= 12) { posDrag = { id:'__pcm', modo:'girar' }; return; }
+      if (Math.hypot(p.x - q.x, p.y - q.y) <= Math.max(7, 14 / cam.s)) { posDrag = { id:'__pcm', modo:'mover', dx:q.x - p.x, dy:q.y - p.y }; return; }
+    }
     for (const id of POS_VTR) {
       const q = cfgPrevP[id]; if (!q) continue;
       const h = Number.isFinite(q.h) ? q.h : -Math.PI / 2, hx = q.x + Math.cos(h) * ALCA_POS * zt(), hy = q.y + Math.sin(h) * ALCA_POS * zt();
@@ -3228,7 +3250,7 @@ window.addEventListener('mousemove', e => {
   if (rotAero) { const p = toWorld(e.clientX, e.clientY); rotAero.girar(Math.atan2(p.y - rotAero.y, p.x - rotAero.x)); return; }
   if (aeroDrag) { const p = toWorld(e.clientX, e.clientY), A = aeroSelObj(); if (A && A.pode) A.mover(p.x + aeroDrag.dx, p.y + aeroDrag.dy); return; }
   if (posDrag && cfgPrevP) {
-    const p = toWorld(e.clientX, e.clientY), q = cfgPrevP[posDrag.id];
+    const p = toWorld(e.clientX, e.clientY), q = posDrag.id === '__pcm' ? cfgPrevPCM : cfgPrevP[posDrag.id];
     if (q) {
       if (posDrag.modo === 'girar') q.h = Math.atan2(p.y - q.y, p.x - q.x);
       else {
@@ -3298,7 +3320,7 @@ window.addEventListener('mousemove', e => {
 });
 window.addEventListener('mouseup', e => {
   if (rotAero || aeroDrag) { rotAero = null; aeroDrag = null; separarViaturas(); return; }
-  if (posDrag) { if (posDrag.moveu) { posDragFim = true; montarPosCfg(); } posDrag = null; return; }
+  if (posDrag) { if (posDrag.moveu) { posDragFim = true; montarPosCfg(); mostrarPcmInfo(); } posDrag = null; return; }
   if (alagTraco) {
     const P = alagTraco; alagTraco = null;
     if (P.length >= 3) { if (!cfgPrevL) cfgPrevL = []; if (cfgPrevL.length < 20) cfgPrevL.push(P.map(q => ({ x:Math.round(q.x * 10) / 10, y:Math.round(q.y * 10) / 10 }))); mostrarAlagInputs(); }
@@ -3407,6 +3429,7 @@ cv.addEventListener('click', e => {
   if (cfgRotaPos) { if (cfgRotaPos.pts.length < 120) cfgRotaPos.pts.push(q); return; }
   if (alvo === 'abast') { cfgPrevA = q; $('ax').value = q.x; $('ay').value = q.y; }
   else if (alvo === 'trator') { cfgPrevT = q; $('tx').value = q.x; $('ty').value = q.y; }
+  else if (alvo === 'pcm') { cfgPrevPCM = { x:q.x, y:q.y, h:cfgPrevPCM ? cfgPrevPCM.h : -Math.PI / 2 }; mostrarPcmInfo(); }
   else if (alvo === 'alag') return;   // o alagamento é desenhado arrastando
   else if (alvo && alvo.startsWith('pos:')) { if (!cfgPrevP) cfgPrevP = {}; const ant = cfgPrevP[alvo.slice(4)]; cfgPrevP[alvo.slice(4)] = { x:q.x, y:q.y, h: ant && Number.isFinite(ant.h) ? ant.h : -Math.PI / 2 }; montarPosCfg(); }
   else { cfgPrev = q; $('bx').value = q.x; $('by').value = q.y; }
@@ -3449,6 +3472,7 @@ function atualizarPlace() {
 const ACIONA = { AB:{ id:'CCI 1', vaga:0 }, AP:{ id:'CCI 2', vaga:1 }, UR:{ id:'CRS', vaga:2 }, AMB:{ id:'SME', vaga:3 }, CMD:{ id:'PCM' } };
 function posAcionamento(tipo) {
   const frente = -Math.PI / 2, passo = 12;   // de frente para o norte (pista); 12 unidades ≈ 18 m entre as viaturas
+  if (tipo === 'CMD' && PCM_SAIDA) return { x:PCM_SAIDA.x, y:PCM_SAIDA.y, h:PCM_SAIDA.h };
   if (tipo === 'CMD') {
     const crs = unidadePorId('CRS'), b = crs ? { x:crs.x, y:crs.y, h:crs.h || 0 } : { x:BASE.x + 15 - 2 * passo, y:BASE.y - 20, h:frente };
     return { x:b.x - Math.cos(b.h) * 14, y:b.y - Math.sin(b.h) * 14, h:b.h };
@@ -3851,6 +3875,7 @@ function abrirCfg() {
   $('bx').value = cfgPrev.x; $('by').value = cfgPrev.y; $('ax').value = cfgPrevA.x; $('ay').value = cfgPrevA.y;
   cfgPrevL = ALAG.map(P => P.map(q => ({ ...q }))); mostrarAlagInputs();
   cfgPrevP = JSON.parse(JSON.stringify(POSN)); montarPosCfg();
+  cfgPrevPCM = PCM_SAIDA ? { ...PCM_SAIDA } : null; mostrarPcmInfo();
   document.querySelectorAll('#painel > section').forEach(sec => { if (sec.id !== 'cfg') sec.style.display = 'none'; });
   $('cfg').style.display = 'block';
   $('barra').style.display = 'none';
@@ -3858,7 +3883,7 @@ function abrirCfg() {
 }
 function fecharCfg() {
   if (typeof acCommit === 'function') acCommit(true);
-  cfgAberta = false; cfgPrev = null; cfgPrevA = null; cfgPrevL = null; alagTraco = null; cfgPrevP = null; cfgRotaPos = null;
+  cfgAberta = false; cfgPrev = null; cfgPrevA = null; cfgPrevL = null; alagTraco = null; cfgPrevP = null; cfgRotaPos = null; cfgPrevPCM = null;
   $('cfg').style.display = 'none';
   document.querySelectorAll('#painel > section').forEach(sec => { if (sec.id !== 'cfg') sec.style.display = ''; });
   $('barra').style.display = '';
@@ -3872,6 +3897,8 @@ function lerInputs() {
   cfgPrevT = { x:clamp(Number.isFinite(tx)?tx:TRATOR_BASE.x,0,IMG_W), y:clamp(Number.isFinite(ty)?ty:TRATOR_BASE.y,0,IMG_H) };
 }
 ['bx','by','ax','ay','tx','ty'].forEach(id => $(id).oninput = lerInputs);
+function mostrarPcmInfo() { $('pcmInfo').textContent = cfgPrevPCM ? 'Marcada em ' + Math.round(cfgPrevPCM.x) + ', ' + Math.round(cfgPrevPCM.y) : 'Atrás do CRS'; }
+$('pcmLimpa').onclick = () => { cfgPrevPCM = null; mostrarPcmInfo(); };
 function mostrarAlagInputs() {
   const n = cfgPrevL ? cfgPrevL.length : 0;
   $('lInfo').textContent = 'Alagamento: ' + (n ? n + (n > 1 ? ' áreas desenhadas' : ' área desenhada') : 'nenhuma área');
@@ -3895,7 +3922,8 @@ function iniciarRotaPos(id) {
   // sai do lugar onde a viatura fica parada na frente do SESCINC (usa o SESCINC marcado agora nas Configurações, mesmo antes de salvar)
   const B = cfgPrev || BASE, passo = 12, frente = -Math.PI / 2;
   let ini;
-  if (t === 'CMD') ini = { x:B.x + 15 - 2 * passo - Math.cos(frente) * 14, y:B.y - 20 - Math.sin(frente) * 14 };   // atrás do CRS
+  if (t === 'CMD' && cfgPrevPCM) ini = { x:cfgPrevPCM.x, y:cfgPrevPCM.y };
+  else if (t === 'CMD') ini = { x:B.x + 15 - 2 * passo - Math.cos(frente) * 14, y:B.y - 20 - Math.sin(frente) * 14 };   // atrás do CRS
   else ini = { x:B.x + 15 - ACIONA[t].vaga * passo, y:B.y - 20 };
   cfgRotaPos = { id, pts:[{ x:Math.round(ini.x * 10) / 10, y:Math.round(ini.y * 10) / 10 }] };
   montarPosCfg();
@@ -3926,6 +3954,8 @@ $('cfgSalvar').onclick = () => {
   try { localStorage.setItem('sescinc-abast', JSON.stringify({ x:ABAST.x, y:ABAST.y })); } catch (e) {}
   aplicarTratorBase(cfgPrevT);
   try { localStorage.setItem('sescinc-trator', JSON.stringify({ x:TRATOR_BASE.x, y:TRATOR_BASE.y })); } catch (e) {}
+  PCM_SAIDA = limparPcmSaida(cfgPrevPCM);
+  try { if (PCM_SAIDA) localStorage.setItem('sescinc-pcmsaida', JSON.stringify(PCM_SAIDA)); else localStorage.removeItem('sescinc-pcmsaida'); } catch (e) {}
   aplicarAlag(cfgPrevL || []);
   if (cfgRotaPos) concluirRotaPos();
   POSN = limparPosN(cfgPrevP || {});
@@ -4413,6 +4443,7 @@ function snapshotEstado() {
     twrRespostas: twrRespostas.map(r => ({ ...r })),
     twrPend: twrPedidos.filter(p => p.status === 'pendente').map(p => p.item),
     posN: POSN,
+    pcmSaida: PCM_SAIDA,
     pedidosLR: pedidosLR.map(r => ({ ...r })),
     relatorio: estado === 'encerrado' ? relatorioTxt : '',
     avisos: avisos.map(a => ({ ...a })),
@@ -4459,6 +4490,7 @@ function aplicarEstado(s) {
   twrRespostas = s.twrRespostas || [];
   twrPend = s.twrPend || [];
   if (s.posN) POSN = limparPosN(s.posN);
+  if (s.pcmSaida !== undefined) PCM_SAIDA = limparPcmSaida(s.pcmSaida);
   if (s.relatorio && !relVisto) { relVisto = true; $('relTxt').textContent = s.relatorio; $('relatorio').style.display = 'block'; }
   pedidosLR = s.pedidosLR || [];
   avisos = s.avisos || [];
