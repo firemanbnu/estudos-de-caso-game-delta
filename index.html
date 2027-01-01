@@ -3084,7 +3084,11 @@ function desenhar() {
     ctx.font = `bold ${10*zt()}px sans-serif`; ctx.textAlign = 'center';
     const linha = (P, cor) => { ctx.strokeStyle = cor; ctx.lineWidth = 2*k; ctx.setLineDash([6*k, 4*k]); ctx.beginPath(); ctx.moveTo(P[0].x, P[0].y); for (const p of P) ctx.lineTo(p.x, p.y); ctx.stroke(); ctx.setLineDash([]); };
     for (const id of POS_VTR) { const q = cfgPrevP[id]; if (q && q.rota && !(cfgRotaPos && cfgRotaPos.id === id)) linha(q.rota, 'rgba(253,186,116,0.8)'); }
-    if (cfgRotaPos) { linha(cfgRotaPos.pts, 'rgba(251,146,60,1)'); ctx.fillStyle = '#fb923c'; for (const p of cfgRotaPos.pts) { ctx.beginPath(); ctx.arc(p.x, p.y, 2.5*k, 0, Math.PI*2); ctx.fill(); } }
+    if (cfgRotaPos) {
+      // a viatura parada na frente do SESCINC, de onde a rota sai
+      const t0 = TIPO_DE_ID(cfgRotaPos.id), p0 = cfgRotaPos.pts[0];
+      if (t0 && p0) { ctx.save(); ctx.globalAlpha = 0.95; desenharVeiculo({ id:cfgRotaPos.id, tipo:t0, x:p0.x, y:p0.y, h:-Math.PI / 2, acao:'parado' }); ctx.restore(); }
+      linha(cfgRotaPos.pts, 'rgba(251,146,60,1)'); ctx.fillStyle = '#fb923c'; for (const p of cfgRotaPos.pts) { ctx.beginPath(); ctx.arc(p.x, p.y, 2.5*k, 0, Math.PI*2); ctx.fill(); } }
     for (const id of POS_VTR) {
       const q = cfgPrevP[id]; if (!q) continue;
       const tipo = TIPO_DE_ID(id), h = Number.isFinite(q.h) ? q.h : -Math.PI / 2;
@@ -3888,10 +3892,14 @@ const ALCA_POS = 16;   // distância da alça de direção à frente da viatura 
 const TIPO_DE_ID = id => Object.keys(ACIONA).find(t => ACIONA[t].id === id);
 function iniciarRotaPos(id) {
   const t = TIPO_DE_ID(id); if (!t) return;
-  const ini = posAcionamento(t);
+  // sai do lugar onde a viatura fica parada na frente do SESCINC (usa o SESCINC marcado agora nas Configurações, mesmo antes de salvar)
+  const B = cfgPrev || BASE, passo = 12, frente = -Math.PI / 2;
+  let ini;
+  if (t === 'CMD') ini = { x:B.x + 15 - 2 * passo - Math.cos(frente) * 14, y:B.y - 20 - Math.sin(frente) * 14 };   // atrás do CRS
+  else ini = { x:B.x + 15 - ACIONA[t].vaga * passo, y:B.y - 20 };
   cfgRotaPos = { id, pts:[{ x:Math.round(ini.x * 10) / 10, y:Math.round(ini.y * 10) / 10 }] };
   montarPosCfg();
-  $('msg').textContent = id + ': clique no mapa para marcar o caminho a partir da frente do SESCINC. O último ponto é a posição. Duplo clique, Enter ou "Concluir rota" encerra.';
+  $('msg').textContent = id + ': a rota sai de onde a viatura fica parada na frente do SESCINC. Clique no mapa para marcar o caminho: o primeiro clique é o primeiro ponto e o último é a posição. Duplo clique, Enter ou "Concluir rota" encerra.';
 }
 function concluirRotaPos() {
   const R = cfgRotaPos; if (!R) return;
