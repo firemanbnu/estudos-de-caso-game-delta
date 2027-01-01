@@ -380,7 +380,8 @@
       </div>
       <div class="cfgItem">
         <label class="cfgTit"><input type="radio" name="cfgAlvo" value="alag"> Alagamento</label>
-        <div class="linha"><span id="lInfo" style="flex:1 1 100%">Alagamento: nenhuma área</span><button id="lDesf" class="sec">Desfazer última</button><button id="lRem" class="sec">Apagar todas</button></div>
+        <div class="linha"><span id="lInfo" style="flex:1 1 100%">Alagamento: nenhuma área</span><button id="lDesf" class="sec">Desfazer última</button><button id="lSel" class="sec">Apagar a selecionada</button><button id="lRem" class="sec">Apagar todas</button></div>
+        <p class="peq" style="margin:4px 0 0">Desenhe arrastando no mapa. Para editar: arraste um ponto da borda para mudar a forma, ou arraste por dentro da área para mudar o lugar.</p>
       </div>
       <div class="cfgItem">
         <b>Posicionamento normal das viaturas</b>
@@ -790,6 +791,7 @@ function ocEm(p) {
 }
 let usou = new Set();
 let cfgPrevT = null, cfgPrevPCM = null;
+let alagSel = null, alagEdit = null;   // área alagadiça selecionada / sendo editada nas Configurações
 let cfgAberta = false, cfgPrev = null, cfgPrevA = null, cfgPrevL = null, alagTraco = null, cfgPrevP = null;
 let painelAberto = true;
 let trajeto = [], modoTrajeto = false;
@@ -1061,6 +1063,17 @@ function moverTratoresVolta(dt) { tratoresVolta = tratoresVolta.filter(T => !and
 const VEL_TAXI = KMH(20), VEL_TRATOR = KMH(24), VEL_REBOQUE = KMH(9.6), BARRA_REBOQUE = 3;
 const extraPorId = id => id === '__caso' ? (inc || null) : (extras.find(e => e.id === id) || null);
 // Aeronave do caso parada: a torre pode rebocá-la com trator, como as outras aeronaves
+// Reboque da aeronave do caso: os CCI que estão no local e o PCM acompanham a aeronave, mantendo a posição em relação a ela
+function escoltarAeronave() {
+  const c = Math.cos(inc.h || 0), sn = Math.sin(inc.h || 0);
+  for (const u of unidades) {
+    const cci = u.tipo === 'AB' || u.tipo === 'AP';
+    if (!((cci && DIST(u, inc) <= RANGE) || u.tipo === 'CMD') || u.atolada || u.reboque) continue;
+    const dx = u.x - inc.x, dy = u.y - inc.y;
+    delete u.segue; u.dest = null; u.rota = null;
+    u.escolta = { lx:dx * c + dy * sn, ly:-dx * sn + dy * c, dh:(u.h || 0) - (inc.h || 0) };
+  }
+}
 function podeRebocarCaso() { return papel !== 'atendente' && estado === 'andamento' && inc && !inc.movendo && AE.spec; }
 function abrirMenuAeroCaso(x, y) {
   inc.id = '__caso'; inc.comp = AE.spec.comp; inc.env = AE.spec.env;
@@ -1297,6 +1310,7 @@ function concluirRotaExtra() {
   } else {
     if (pts.length < 2) return;
     if (e.mov && e.mov.modo === 'trator') e.mov.leva = pts.slice(1);
+    if (e === inc) escoltarAeronave();
     modoExtra = null;
   }
 }
@@ -1458,6 +1472,7 @@ function statusDe(u) {
   if (u.atolada && !statusDe.dentro) return 'Atolada no alagamento';
   const a = areaPorId(u.area);
   if (u.segue) return 'Acompanhando o ' + u.segue;
+  if (u.escolta) return 'Acompanhando a aeronave rebocada';
   if (u.dest && u.acao === 'reserva') return 'Indo à SESCINC buscar o CCI reserva';
   if (u.dest) return u.acao === 'base' ? 'Indo reabastecer' : u.acao === 'volta' ? 'Retornando ao local' : (a ? 'Indo para ' + a.id : 'Em deslocamento');
   if (u.acao === 'espuma' && !u.dest) return 'Aplicando espuma';
@@ -1664,6 +1679,17 @@ function tick(dt) {
   }
 
   for (const u of unidades) {
+    // escoltando a aeronave rebocada: mantém o lugar em relação a ela e para quando o reboque termina
+    if (u.escolta) {
+      if (!inc || u.atolada || u.reboque) { delete u.escolta; }
+      else {
+        const E = u.escolta, c = Math.cos(inc.h || 0), sn = Math.sin(inc.h || 0);
+        const tx = inc.x + E.lx * c - E.ly * sn, ty = inc.y + E.lx * sn + E.ly * c, d = Math.hypot(tx - u.x, ty - u.y);
+        if (d > 1.5) mover(u, tx, ty, dt);
+        else if (!inc.mov) { u.h = (inc.h || 0) + E.dh; delete u.escolta; }
+        continue;
+      }
+    }
     // PCM acompanhando o CRS: segue atrás dele e estaciona cerca de 24 m atrás quando ele para
     if (u.segue) {
       const c = unidadePorId(u.segue);
@@ -3143,6 +3169,11 @@ function desenhar() {
   }
   {
     const LS = (cfgAberta && cfgPrevL ? cfgPrevL : ALAG).concat(alagTraco && alagTraco.length > 1 ? [alagTraco] : []);
+    if (cfgAberta && cfgPrevL && (document.querySelector('input[name=cfgAlvo]:checked') || {}).value === 'alag') {
+      ctx.save();
+      for (const P of cfgPrevL) for (const q of P) { ctx.fillStyle = P === alagSel ? '#fb923c' : '#e0f2fe'; ctx.strokeStyle = '#1e3a8a'; ctx.lineWidth = k; ctx.beginPath(); ctx.arc(q.x, q.y, 3 * k, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+      ctx.restore();
+    }
     const z = zt(), t = performance.now() / 1000;
     for (const P of LS) {
       if (P.length < 2) continue;
@@ -3192,7 +3223,7 @@ function desenhar() {
       desenharAviao(inc.x, inc.y, inc.h);
     desenharFogo();
     ctx.fillStyle = '#fff'; ctx.strokeStyle = 'rgba(0,0,0,0.75)'; ctx.lineWidth = 3*k;
-    txt('Pax ' + inc.pax, inc.x - 14*zt(), inc.y - 20*zt());
+    txt('POB ' + inc.pax, inc.x - 14*zt(), inc.y - 20*zt());
   }
 
   // O atendente não vê a aeronave, a trajetória nem as escorregadeiras antes do início do cenário
@@ -3327,7 +3358,14 @@ cv.addEventListener('mousedown', e => {
     }
   }
   if (cfgAberta && e.button === 0 && (document.querySelector('input[name=cfgAlvo]:checked') || {}).value === 'alag') {
-    const p = toWorld(e.clientX, e.clientY); alagTraco = [{ x:p.x, y:p.y }]; return;
+    const p = toWorld(e.clientX, e.clientY);
+    if (!cfgPrevL) cfgPrevL = ALAG.map(P => P.map(q => ({ ...q })));
+    // ponto de uma área existente: arrastar muda a forma
+    for (const P of cfgPrevL) for (let i = 0; i < P.length; i++) if (Math.hypot(P[i].x - p.x, P[i].y - p.y) * cam.s <= 9) { alagSel = P; alagEdit = { P, i }; mostrarAlagInputs(); return; }
+    // dentro de uma área existente: seleciona e arrastar muda o lugar
+    const dentro = cfgPrevL.slice().reverse().find(P => dentroPoli(p, P));
+    if (dentro) { alagSel = dentro; alagEdit = { P:dentro, x0:p.x, y0:p.y, base:dentro.map(q => ({ ...q })) }; mostrarAlagInputs(); return; }
+    alagSel = null; alagTraco = [{ x:p.x, y:p.y }]; return;
   }
   if (e.button !== 0 || cfgAberta) return;
   const p = toWorld(e.clientX, e.clientY);
@@ -3408,6 +3446,12 @@ window.addEventListener('mousemove', e => {
     }
     return;
   }
+  if (alagEdit) {
+    const p = toWorld(e.clientX, e.clientY), A = alagEdit;
+    if (A.i !== undefined) { A.P[A.i].x = Math.round(p.x * 10) / 10; A.P[A.i].y = Math.round(p.y * 10) / 10; }
+    else A.P.forEach((q, j) => { q.x = Math.round((A.base[j].x + p.x - A.x0) * 10) / 10; q.y = Math.round((A.base[j].y + p.y - A.y0) * 10) / 10; });
+    return;
+  }
   if (alagTraco) {
     const p = toWorld(e.clientX, e.clientY), u = alagTraco[alagTraco.length - 1];
     if (Math.hypot(p.x - u.x, p.y - u.y) * cam.s >= 5 && alagTraco.length < 300) alagTraco.push({ x:p.x, y:p.y });
@@ -3469,6 +3513,7 @@ window.addEventListener('mouseup', e => {
   if (aeroDrag && !aeroDrag.moved && !rotAero && podeRebocarCaso()) { aeroDrag = null; abrirMenuAeroCaso(e.clientX + 14, e.clientY + 14); return; }   // clique sem arrastar: menu da aeronave (reboque)
   if (rotAero || aeroDrag) { rotAero = null; aeroDrag = null; separarViaturas(); return; }
   if (posDrag) { if (posDrag.moveu) { posDragFim = true; montarPosCfg(); mostrarPcmInfo(); } posDrag = null; return; }
+  if (alagEdit) { alagEdit = null; mostrarAlagInputs(); return; }
   if (alagTraco) {
     const P = alagTraco; alagTraco = null;
     if (P.length >= 3) { if (!cfgPrevL) cfgPrevL = []; if (cfgPrevL.length < 20) cfgPrevL.push(P.map(q => ({ x:Math.round(q.x * 10) / 10, y:Math.round(q.y * 10) / 10 }))); mostrarAlagInputs(); }
@@ -4108,7 +4153,8 @@ window.addEventListener('keydown', e => {
   if (e.key === 'Enter') concluirRotaPos(); else if (e.key === 'Escape') { cfgRotaPos = null; montarPosCfg(); }
 });
 $('lDesf').onclick = () => { if (cfgPrevL) cfgPrevL.pop(); mostrarAlagInputs(); };
-$('lRem').onclick = () => { cfgPrevL = []; mostrarAlagInputs(); };
+$('lRem').onclick = () => { cfgPrevL = []; alagSel = null; mostrarAlagInputs(); };
+$('lSel').onclick = () => { if (cfgPrevL && alagSel) { cfgPrevL = cfgPrevL.filter(P => P !== alagSel); alagSel = null; mostrarAlagInputs(); } };
 $('cfgSalvar').onclick = () => {
   lerInputs();
   aplicarBase(cfgPrev); salvarBase({ x:BASE.x, y:BASE.y });
@@ -4383,7 +4429,8 @@ function aplicarComando(c, local) {
   if (u && !permitidoAtolada(u, c)) { if (local) $('msg').textContent = u.id + ' está atolada no alagamento: não sai do lugar, só combate de onde está. Sai só com o trator.'; return; }
   if (c.func === 'resgate' && restritoAoChefe(c)) return;
   if (u && ['destino','mover','ataque','area','sair','espuma'].includes(c.tipo)) { u.rota = null; u.origem = null; }
-  if (u && u.segue && c.tipo !== 'girar') delete u.segue;   // uma ordem própria ao PCM faz ele parar de acompanhar o CRS
+  if (u && u.segue && c.tipo !== 'girar') delete u.segue;
+  if (u && u.escolta && !['girar','proteger','combate','aplicar','po','acao'].includes(c.tipo)) delete u.escolta;   // uma ordem própria ao PCM faz ele parar de acompanhar o CRS
   // quando o CRS sai para o local da emergência, o PCM vai atrás sozinho e estaciona um pouco atrás dele
   if (u && u.id === 'CRS' && estado === 'andamento' && inc && ['destino','ataque','area','rota'].includes(c.tipo)) {
     const pcm = unidadePorId('PCM');
