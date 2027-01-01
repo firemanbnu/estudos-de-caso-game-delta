@@ -37,7 +37,10 @@
   .cfgTit { font-weight:700; display:flex; gap:6px; align-items:center; }
   /* barra de baixo do chefe e do líder: a aba à esquerda esconde a barra para baixo e traz de volta */
   #abaBarra { position:fixed; left:16px; bottom:8px; z-index:3; width:36px; height:90px; padding:0; margin:0; border-radius:10px; background:var(--vidro); border:1px solid var(--borda); color:#fb923c; font-size:22px; box-shadow:0 6px 18px rgba(0,0,0,.35); }
-  body[data-papel="apresentador"] #abaBarra { display:none; }
+  body[data-papel="apresentador"].caso-andando #abaBarra { display:none; }
+  body.sem-barra #secCaso.caso-baixo { transform:translateY(calc(100% + 16px)); pointer-events:none; }
+  #secCaso.caso-baixo { transition:transform .25s ease; }
+  #abaBarra, #abaPainel { border-color:#fb923c !important; }
   @media (max-width:700px) { #abaBarra { display:none; } }
   @media (min-width:701px) { #barra { transition:transform .25s ease, opacity .4s; } body.sem-barra #barra { transform:translateY(calc(100% + 16px)); pointer-events:none; } }
   #ocList button.acender { background:#b91c1c; color:#fff; }
@@ -520,11 +523,11 @@ const CATEGORIAS = {
 function KMH(v) { return v / 3.6 / 1.5; }
 const FREIO_D = 25;   // nos últimos ~37 m até o destino a viatura vai reduzindo a velocidade
 const TIPOS = {
-  AB:  { nome:'CCI', ab:'CCI', cor:'#facc15', cab:'#ca8a04', tanque:40, taxa:12, vel:KMH(80), acoes:['parado','combate','proteger','aplicar','po','rota','reserva'] },
-  AP:  { nome:'CCI', ab:'CCI', cor:'#fde047', cab:'#ca8a04', tanque:25, taxa:6,  vel:KMH(80), acoes:['parado','combate','proteger','aplicar','po','rota','reserva'] },
-  UR:  { nome:'CRS', ab:'CRS', cor:'#facc15', cab:'#ca8a04', vel:KMH(80), acoes:['parado','resgate','triagem','rota'] },
-  AMB: { nome:'SME', ab:'SME', cor:'#f8fafc', cab:'#cbd5e1', vel:KMH(80), acoes:['parado','atendimento','rota'] },
-  CMD: { nome:'PCM', ab:'PCM', cor:'#7e22ce', cab:'#581c87', vel:KMH(80), acoes:['parado','rota'] }
+  AB:  { nome:'CCI', ab:'CCI', cor:'#facc15', cab:'#ca8a04', tanque:40, taxa:12, vel:KMH(104), acoes:['parado','combate','proteger','aplicar','po','rota','reserva'] },
+  AP:  { nome:'CCI', ab:'CCI', cor:'#fde047', cab:'#ca8a04', tanque:25, taxa:6,  vel:KMH(104), acoes:['parado','combate','proteger','aplicar','po','rota','reserva'] },
+  UR:  { nome:'CRS', ab:'CRS', cor:'#facc15', cab:'#ca8a04', vel:KMH(104), acoes:['parado','resgate','triagem','rota'] },
+  AMB: { nome:'SME', ab:'SME', cor:'#f8fafc', cab:'#cbd5e1', vel:KMH(104), acoes:['parado','atendimento','rota'] },
+  CMD: { nome:'PCM', ab:'PCM', cor:'#7e22ce', cab:'#581c87', vel:KMH(104), acoes:['parado','rota'] }
 };
 const AREAS = {
   ACV: { nome:'Área de concentração de vítimas', sigla:'ACV', cor:'#ef4444', r:11 },
@@ -828,7 +831,7 @@ function unidadeEm(p) {
   // se ela já está selecionada e há outra muito próxima, o toque seguinte alterna para a vizinha.
   // área de clique: o corpo da viatura (meio comprimento ~5 unidades) com folga, e nunca menos de 18 px (26 px no toque)
   const tol = Math.max((matchMedia('(pointer:coarse)').matches ? 26 : 18) / cam.s, 7);
-  const cands = unidades.filter(u => !(funcao === 'resgate' && papel === 'atendente' && (u.tipo === 'AB' || u.tipo === 'AP' || u.tipo === 'CMD'))).map(u => ({ u, d:DIST(u, p) })).filter(c => c.d <= tol).sort((a, b) => a.d - b.d);
+  const cands = unidades.filter(u => !(funcao === 'resgate' && papel === 'atendente' && (u.tipo === 'AB' || u.tipo === 'AP'))).map(u => ({ u, d:DIST(u, p) })).filter(c => c.d <= tol).sort((a, b) => a.d - b.d);
   if (!cands.length) return null;
   return cands[0].u;
 }
@@ -845,7 +848,7 @@ function naAreaAT(u) {
   return !!a && a.tipo === 'ACV' && DIST(u, a) <= a.r;
 }
 // No trajeto de reabastecimento (ida e volta) a viatura anda na metade da velocidade, ou seja, o dobro do tempo
-const FATOR_REAB = 0.5, TEMPO_REAB = 16;
+const FATOR_REAB = 0.5, TEMPO_REAB = 16;   // ida e volta do abastecimento: metade da velocidade de deslocamento (que já subiu 30%)
 function mover(u, tx, ty, dt) {
   const lento = (u.acao === 'base' || u.acao === 'volta') ? FATOR_REAB : 1;
   const dx = tx - u.x, dy = ty - u.y, d = Math.hypot(dx, dy);
@@ -1399,13 +1402,14 @@ function statusDe(u) {
   if (u.atolada && u.acao !== 'parado' && !statusDe.dentro) { statusDe.dentro = true; try { return 'Atolada · ' + statusDe(u); } finally { statusDe.dentro = false; } }
   if (u.atolada && !statusDe.dentro) return 'Atolada no alagamento';
   const a = areaPorId(u.area);
+  if (u.segue) return 'Acompanhando o ' + u.segue;
   if (u.dest && u.acao === 'reserva') return 'Indo à SESCINC buscar o CCI reserva';
   if (u.dest) return u.acao === 'base' ? 'Indo reabastecer' : u.acao === 'volta' ? 'Retornando ao local' : (a ? 'Indo para ' + a.id : 'Em deslocamento');
   if (u.acao === 'espuma' && !u.dest) return 'Aplicando espuma';
   if (u.acao === 'reab') return 'Reabastecendo';
   if (u.acao === 'parado') return a ? 'Na área ' + a.id : 'Parado';
   if (!inc || estado !== 'andamento') return a ? 'Na área ' + a.id : (estado === 'andamento' ? 'Aguardando a aeronave' : 'Aguardando início do caso');
-  if (u.acao === 'triagem') return a && a.tipo === 'ACV' ? 'Triando vítimas na ' + a.id : 'Indo para a área de concentração';
+  if (u.acao === 'triagem') { const acv = areas.find(x => x.tipo === 'ACV'); return acv ? 'Triando vítimas da ' + acv.id : 'Sem área de concentração'; }
   if (u.acao === 'poRecolher') return 'Recolhendo a linha de pó';
   if (u.acao === 'po') {
     if (!podePo(u)) return motivoPo(u);
@@ -1418,9 +1422,10 @@ function statusDe(u) {
   if (u.acao === 'aplicar' && !podeEspuma(u)) return motivoAgente(u, 'espuma');
   if (u.acao === 'aplicar' && u.tanque > 0 && !geoEspuma(u).chega && (u.tec === 'rolagem' || geoEspuma(u).solo)) return 'Fora do alcance do jato (70 m)';
   if (u.acao === 'aplicar') return u.tanque > 0 ? 'Aplicando espuma · ' + (TECNICAS[u.tec] ? TECNICAS[u.tec].nome : '') : 'Sem agente';
+  if (u.acao === 'atendimento' && areas.some(x => x.tipo === 'TRI')) return 'Equipe em atendimento na triagem';
   if (u.acao === 'atendimento' && naAreaAT(u)) return 'Atuando: atendimento na área ' + a.id;
   if (u.acao === 'proteger' && !jatoChega(u)) return 'Fora do alcance do jato (70 m)';
-  if (DIST(u, inc) > RANGE) return 'Aguardando posicionamento na aeronave';
+  if (DIST(u, inc) > RANGE) return u.acao === 'resgate' ? 'Longe da aeronave: aproxime o CRS para resgatar' : 'Aguardando posicionamento na aeronave';
   if (u.acao === 'proteger') return u.tanque > 0 ? 'Protegendo com ' + (u.agente === 'espuma' ? 'espuma' : 'água') + ' · vazão ' + (u.vazao === 'baixa' ? 'baixa' : 'alta') : 'Sem água';
   return 'Atuando: ' + (u.acao === 'combate' ? 'apagar fogo com ' + (u.agente === 'espuma' ? 'espuma' : 'água') : ACAO_ROTULO[u.acao]);
 }
@@ -1583,6 +1588,17 @@ function tick(dt) {
   }
 
   for (const u of unidades) {
+    // PCM acompanhando o CRS: segue atrás dele e estaciona cerca de 24 m atrás quando ele para
+    if (u.segue) {
+      const c = unidadePorId(u.segue);
+      if (!c || u.atolada || u.reboque) delete u.segue;
+      else {
+        const tx = c.x - Math.cos(c.h || 0) * 16, ty = c.y - Math.sin(c.h || 0) * 16;
+        if (Math.hypot(tx - u.x, ty - u.y) > 2.5) mover(u, tx, ty, dt);
+        else if (!c.dest) u.h = c.h || 0;
+        continue;
+      }
+    }
     // espuma no combustível: a viatura para a uma distância de lançamento, antes de passar por cima da mancha
     if (u.dest && u.acao === 'espuma') { const o = ocorrencias.find(x => x.id === u.alvoOc); if (o && DIST(u, o) <= Math.min(o.r + 25, JATO - 6)) { u.dest = null; u.rota = null; } }
     if (u.dest) {
@@ -1692,9 +1708,9 @@ function tick(dt) {
       }
     } else if (u.acao === 'triagem') {
       // o CRS na ACV tria uma vítima por vez e a leva à lona da cor correspondente na área de triagem
-      const acv = areaPorId(u.area), tri = areas.find(x => x.tipo === 'TRI');
+      const acv = areas.find(x => x.tipo === 'ACV'), tri = areas.find(x => x.tipo === 'TRI');
       if (!tri) { u.acao = 'parado'; $('msg').textContent = 'Crie a área de triagem para o CRS distribuir as vítimas.'; }
-      else if (acv && acv.tipo === 'ACV' && DIST(u, acv) <= acv.r) {
+      else if (acv) {
         const q = caminhantes.find(v => v.est === 'acv');
         if (q) {
           u.prog += dt; usou.add(u.id);
@@ -1710,7 +1726,7 @@ function tick(dt) {
     } else if (u.acao === 'atendimento' && inc.resgatados > 0) {
       // a ambulância remove as vítimas triadas por prioridade: vermelha, amarela, verde e, por último, cinza
       const tri = areas.some(x => x.tipo === 'TRI');
-      const ta = areaPorId(u.area), noLocal = emCena || naAreaAT(u) || (ta && ta.tipo === 'TRI' && dentroArea(ta, u));
+      const ta = areaPorId(u.area), noLocal = tri || emCena || naAreaAT(u) || (ta && ta.tipo === 'TRI' && dentroArea(ta, u));   // com a triagem montada, a equipe do SME desce e atende sem a viatura sair do lugar
       let cand = caminhantes.filter(v => tri ? (v.est === 'triado' && v.na) : v.est === 'acv');
       if (noLocal && cand.length) {
         cand.sort((x, y) => (ORDEM_REMOCAO[x.cat] ?? 9) - (ORDEM_REMOCAO[y.cat] ?? 9));
@@ -2480,6 +2496,18 @@ function comandarAcao(u, act, agente) {
   if (act === 'combate') {
     // Apagar fogo: a viatura não sai do lugar, apenas lança água se o foco estiver ao alcance
     comFoco(u, { tipo:'acao', id:u.id, acao:'combate', agente: agente === 'espuma' ? 'espuma' : 'agua' }, ACAO_ROTULO.combate + ' com ' + (agente === 'espuma' ? 'espuma' : 'água'));
+    return;
+  }
+  if (act === 'atendimento') {
+    // o SME fica parado onde está (do lado de fora da área de transporte); só a equipe desce e faz o atendimento
+    executar({ tipo:'acao', id:u.id, acao:'atendimento' });
+    $('msg').textContent = u.id + ': ' + ACAO_ROTULO[act] + '.';
+    return;
+  }
+  if (act === 'resgate') {
+    // o CRS fica onde está: só as pessoas saem da aeronave e vão para a área de concentração
+    executar({ tipo:'acao', id:u.id, acao:'resgate' });
+    $('msg').textContent = u.id + ': ' + ACAO_ROTULO[act] + (inc && DIST(u, inc) > RANGE ? ' (aproxime o CRS da aeronave para começar).' : '.');
     return;
   }
   if (inc && estado === 'andamento') {
@@ -3488,7 +3516,10 @@ document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => {
     $('msg').textContent = ac.id + ' acionado em frente ao SESCINC.';
     return;
   }
-  if (b.dataset.add === 'ACV' && areas.some(a => a.tipo === 'ACV')) { $('msg').textContent = 'Já existe uma área de concentração de vítimas. Arraste a que está no mapa para mudar o lugar.'; return; }
+  if (['ACV', 'TRI', 'TRA'].includes(b.dataset.add)) {
+    const ja = areas.find(a => a.tipo === b.dataset.add);
+    if (ja) { selecionarArea(ja.id); $('msg').textContent = 'Já existe a ' + AREAS[b.dataset.add].nome.toLowerCase() + ' (' + ja.id + '). Arraste a que está no mapa para mudar o lugar.'; return; }
+  }
   placing = b.dataset.add; atualizarPlace();
 });
 $('barraMenor').onclick = () => { if (selAreaId) executar({ tipo:'areaTam', id:selAreaId, f:0.8 }); };
@@ -3806,7 +3837,7 @@ function atualizarRoster() {
   const r = $('roster'); r.innerHTML = '';
   if (!unidades.length && !areas.length) r.innerHTML = '<p class="peq">Nada no mapa ainda.</p>';
   unidades.forEach(u => {
-    if (funcao === 'resgate' && papel === 'atendente' && (u.tipo === 'AB' || u.tipo === 'AP' || u.tipo === 'CMD')) return;
+    if (funcao === 'resgate' && papel === 'atendente' && (u.tipo === 'AB' || u.tipo === 'AP')) return;
     const d = document.createElement('div');
     d.className = 'row' + (u.id === selId ? ' sel' : '');
     d.dataset.id = u.id;
@@ -4196,11 +4227,11 @@ function dadosDe(x) {
 const RESTRITO_CHEFE = ['AB', 'AP', 'CMD', 'CC', 'RE'];
 function restritoAoChefe(c) {
   const u = c.id ? unidadePorId(c.id) : null;
-  return (u && (u.tipo === 'AB' || u.tipo === 'AP' || u.tipo === 'CMD')) || (c.tipo === 'add' && RESTRITO_CHEFE.includes(c.item));
+  return (u && (u.tipo === 'AB' || u.tipo === 'AP')) || (c.tipo === 'add' && RESTRITO_CHEFE.includes(c.item));   // o líder de resgate também pode mudar o PCM de lugar
 }
 function executar(c) {
   if (funcao === 'resgate' && papel === 'atendente') {
-    if (restritoAoChefe(c)) { $('msg').textContent = 'Os CCI, o PCM e as áreas de combate são do chefe de equipe. Faça o pedido a ele.'; return; }
+    if (restritoAoChefe(c)) { $('msg').textContent = 'Os CCI e as áreas de combate são do chefe de equipe. Faça o pedido a ele.'; return; }
     c = { ...c, func:'resgate' };
   }
   { const ua = c.id && unidadePorId(c.id); if (ua && !permitidoAtolada(ua, c)) { $('msg').textContent = ua.id + ' está atolada no alagamento: não sai do lugar, só combate de onde está. Sai só com o trator.'; return; } }
@@ -4220,11 +4251,17 @@ function aplicarComando(c, local) {
   if (u && !permitidoAtolada(u, c)) { if (local) $('msg').textContent = u.id + ' está atolada no alagamento: não sai do lugar, só combate de onde está. Sai só com o trator.'; return; }
   if (c.func === 'resgate' && restritoAoChefe(c)) return;
   if (u && ['destino','mover','ataque','area','sair','espuma'].includes(c.tipo)) { u.rota = null; u.origem = null; }
+  if (u && u.segue && c.tipo !== 'girar') delete u.segue;   // uma ordem própria ao PCM faz ele parar de acompanhar o CRS
+  // quando o CRS sai para o local da emergência, o PCM vai atrás sozinho e estaciona um pouco atrás dele
+  if (u && u.id === 'CRS' && estado === 'andamento' && inc && ['destino','ataque','area','rota'].includes(c.tipo)) {
+    const pcm = unidadePorId('PCM');
+    if (pcm && !pcm.atolada && !pcm.reboque && !pcm.dest && !pcm.posPend && pcm.acao === 'parado') pcm.segue = 'CRS';
+  }
   if (u && c.tipo === 'acao' && c.acao === 'parado') { u.rota = null; u.origem = null; }
   switch (c.tipo) {
     case 'add':
       if (AREAS[c.item]) {
-        if (c.item === 'ACV' && areas.some(a => a.tipo === 'ACV')) { if (local) $('msg').textContent = 'Já existe uma área de concentração de vítimas.'; break; }
+        if (['ACV', 'TRI', 'TRA'].includes(c.item) && areas.some(a => a.tipo === c.item)) { if (local) $('msg').textContent = 'Já existe a ' + AREAS[c.item].nome.toLowerCase() + '. Arraste a que está no mapa para mudar o lugar.'; break; }
         const a = criarArea(c.item, c.x, c.y); areas.push(a); if (local) selecionarArea(a.id);
       }
       else if (TIPOS[c.item]) {
@@ -4253,7 +4290,7 @@ function aplicarComando(c, local) {
       break;
     case 'triar': {
       const a = areaPorId(c.areaId);
-      if (u && a && estado === 'andamento') { enviarArea(u, a); u.acao = 'triagem'; u.prog = 0; }
+      if (u && a && estado === 'andamento') { u.acao = 'triagem'; u.prog = 0; u.dest = null; u.rota = null; }   // o CRS fica onde está; só as vítimas andam da concentração para as lonas
       break;
     }
     case 'proteger':
